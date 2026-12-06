@@ -1,0 +1,15 @@
+flutter_native_splash:
+  color: "#78BDF2" # Green background
+  image: assets/images/app_icon.png
+  branding: assets/images/app_icon.png
+  color_dark: "#78BDF2" # Dark green
+  image_dark: assets/images/app_icon.png
+  branding_dark: assets/images/app_icon.png
+
+  android_12:
+    image: assets/images/app_icon.png
+    icon_background_color: "#78BDF2"
+    image_dark: assets/images/app_icon.png
+    icon_background_color_dark: "#78BDF2"
+
+  web: false
