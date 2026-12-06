@@ -38,6 +38,8 @@ Use the credentials below to sign in on the **Resident App**, **Resident Web Das
 ## Quick Start
 
 ### 1. Backend (`backend/`)
+
+# Link to the .env file is added in the ppt submission deck in the last page, as it contains secrets.
 ```bash
 cd backend
 cp .env.example .env
