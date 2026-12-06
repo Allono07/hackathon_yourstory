@@ -436,5 +436,42 @@ class NotificationService {
       };
     return this.makeAutomatedCall(current.phoneNumber, 30, current.name);
   }
+
+  async sendRouteIssueNotification(resident, driverId, streetName, reason) {
+    try {
+      const { current, sessions } = await this.eligible(resident);
+      if (!current?.communicationsEnabled) return { sent: false, count: 0 };
+      const tokens = sessions
+        .filter((s) => s.push_enabled && s.fcm_token)
+        .map((s) => s.fcm_token);
+      if (!tokens.length) return { sent: false, count: 0 };
+
+      const title = `Collection delay on ${streetName || 'your street'}`;
+      const body = reason
+        ? `BBMP collection update: ${reason}`
+        : 'Collection for your street was delayed due to a route issue.';
+      const results = await Promise.allSettled(
+        tokens.map((token) =>
+          firebase.messaging().send({
+            data: {
+              type: 'waste_route_issue',
+              title,
+              body,
+              street: String(streetName || current.street || ''),
+              reason: String(reason || ''),
+              driverId: String(driverId || ''),
+              timestamp: new Date().toISOString(),
+            },
+            notification: { title, body },
+            token,
+          }),
+        ),
+      );
+      const count = results.filter((r) => r.status === 'fulfilled').length;
+      return { sent: count > 0, count };
+    } catch (_) {
+      return { sent: false, count: 0 };
+    }
+  }
 }
 module.exports = new NotificationService();

@@ -294,3 +294,19 @@ select{width:100%;padding:12px;border:1px solid #8da18f;border-radius:12px;backg
 .report-card-meta{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted)}
 .report-resolution{padding:9px 11px;border-radius:10px;background:color-mix(in srgb,var(--green) 10%,transparent);font-size:13px}
 .resident-home-pin{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:#195c20;border:3px solid #fff;box-shadow:0 2px 8px #0005}
+.ai-voice-actions button{flex:1 1 180px}
+.ai-eta-box,.ai-photo-card{display:grid;gap:10px}
+.ai-photo-card input[type="text"]{margin-top:0;font-size:14px;padding:11px 13px}
+.ai-photo-card button{margin:0}
+.ai-photo-preview-wrap{display:grid;gap:6px}
+.ai-photo-preview-wrap[hidden],.ai-duplicate-notice[hidden]{display:none}
+.ai-photo-preview-wrap img{width:100%;max-height:220px;object-fit:cover;border-radius:14px;border:1px solid #809b8133}
+.ai-duplicate-notice{padding:10px 12px;border-radius:12px;background:#fef3c7;color:#78350f;border:1px solid #f59e0b;font-size:13px;font-weight:600}
+:root[data-theme="dark"] .ai-duplicate-notice{background:#3a2809;color:#fde68a;border-color:#d97706}
+.severity-pill{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.6px}
+.severity-pill.is-low{background:#e0f2fe;color:#075985}.severity-pill.is-medium{background:#fef3c7;color:#78350f}
+.severity-pill.is-high{background:#ffedd5;color:#9a3412}.severity-pill.is-critical{background:#fee2e2;color:#7f1d1d}
+:root[data-theme="dark"] .severity-pill.is-low{background:#0c4a6e;color:#bae6fd}:root[data-theme="dark"] .severity-pill.is-medium{background:#78350f;color:#fef3c7}
+:root[data-theme="dark"] .severity-pill.is-high{background:#7c2d12;color:#fed7aa}:root[data-theme="dark"] .severity-pill.is-critical{background:#7f1d1d;color:#fecaca}
+.report-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.report-photo{width:100%;max-height:200px;object-fit:cover;border-radius:12px;border:1px solid #809b8133}

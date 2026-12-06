@@ -44,7 +44,36 @@
     <div id="aiError" class="ai-error" role="alert" hidden></div>
     <div class="ai-voice-actions">
       <button id="aiToggleBtn" type="button">Start voice assistant</button>
+      <button id="aiCheckEtaBtn" type="button" class="secondary">Check arrival ETA</button>
     </div>
+  </div>
+  <div id="aiEtaBox" class="card ai-eta-box" hidden>
+    <div class="ai-vehicle-header">
+      <div>
+        <span class="profile-eyebrow">PREDICTED ARRIVAL</span>
+        <strong id="aiEtaEstimate">—</strong>
+      </div>
+      <span id="aiEtaWindow" class="status-pill">—</span>
+    </div>
+    <p id="aiEtaSummary" class="ai-vehicle-meta"></p>
+  </div>
+  <div class="card ai-photo-card">
+    <div class="ai-vehicle-header">
+      <div>
+        <span class="profile-eyebrow">PHOTO + AI ISSUE TRIAGE</span>
+        <strong>Report overflowing bin or missed pickup</strong>
+      </div>
+      <span id="aiSeverityPill" class="status-pill" hidden>—</span>
+    </div>
+    <p class="ai-vehicle-meta">Snap or upload a photo. Gemini AI assesses severity, detects landmarks, and checks for duplicate reports within 100 m.</p>
+    <input id="aiPhotoNotes" type="text" placeholder="Optional note (e.g. Gate 2 corner)" maxlength="300">
+    <input id="aiPhotoInput" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
+    <button id="aiPhotoBtn" type="button" class="secondary">Snap or choose issue photo</button>
+    <div id="aiPhotoPreviewWrap" class="ai-photo-preview-wrap" hidden>
+      <img id="aiPhotoPreview" alt="Selected issue preview">
+      <small id="aiPhotoStatus" class="ai-latency"></small>
+    </div>
+    <div id="aiDuplicateNotice" class="ai-duplicate-notice" role="status" hidden></div>
   </div>
   <div id="aiConfirmCard" class="card ai-confirm-card" role="region" aria-labelledby="aiConfirmTitle" hidden>
     <span class="ai-confirm-eyebrow" id="aiConfirmTitle">Confirm missed collection report</span>

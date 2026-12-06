@@ -52,6 +52,7 @@ test('buildSetupForRole configures rider identity, transcriptions, and rider-onl
     'getPendingRequests',
     'prepareCollectionStatusUpdate',
     'prepareServiceRequestStatusUpdate',
+    'prepareRouteIssue',
     'confirmPreparedAction',
     'cancelPreparedAction',
   ]);
@@ -62,6 +63,7 @@ test('buildSetupForRole preserves resident-only tools for resident sessions', ()
   const toolNames = setup.tools[0].functionDeclarations.map((t) => t.name);
   assert.deepEqual(toolNames, [
     'getVehicleStatus',
+    'getPredictedArrival',
     'prepareMissedCollectionReport',
     'confirmPreparedAction',
     'cancelPreparedAction',
@@ -169,6 +171,7 @@ test('rider getAssignedRoute and getPendingRequests tools return Struct-compatib
     eq() { return this; },
     in() { return this; },
     limit: async () => ({ data: [], error: null }),
+    maybeSingle: async () => ({ data: null, error: null }),
     order() {
       if (table === 'app_rider_streets') {
         return Promise.resolve({
@@ -262,6 +265,306 @@ test('rider can mark assigned service request in_progress or resolved and cannot
       () => ai.updateRiderRequestStatus('rider-1', { requestId: storedRequest.id, status: 'in_progress' }),
       (err) => err.statusCode === 409,
     );
+  } finally {
+    client.from = origFrom;
+  }
+});
+
+test('pendingRequests sorts closest-first and findNearbyPromptCandidate flags requests within 60m', async () => {
+  const client = db();
+  const origFrom = client.from;
+  client.from = (table) => ({
+    select() { return this; },
+    eq() { return this; },
+    in() { return this; },
+    order() { return this; },
+    async limit() {
+      if (table === 'app_service_requests') {
+        return {
+          data: [
+            {
+              id: 'far-req',
+              category: 'MISSED_COLLECTION',
+              status: 'open',
+              description: 'Far street pickup',
+              street_name: 'Outer Ring',
+              locality: 'HSR',
+              latitude: 12.9850,
+              longitude: 77.6150,
+              created_at: '2026-12-06T03:00:00.000Z',
+            },
+            {
+              id: 'near-req',
+              category: 'OVERFLOWING_BIN',
+              status: 'open',
+              description: 'Bin outside gate',
+              street_name: 'Church Street',
+              locality: 'CBD',
+              latitude: 12.97562,
+              longitude: 77.60562,
+              created_at: '2026-12-06T03:15:00.000Z',
+            },
+          ],
+          error: null,
+        };
+      }
+      return { data: [], error: null };
+    },
+    async maybeSingle() {
+      if (table === 'app_rider_locations') {
+        return { data: { state: { latitude: 12.9756, longitude: 77.6056, status: 'active' } }, error: null };
+      }
+      return { data: null, error: null };
+    },
+  });
+
+  try {
+    const sorted = await ai.pendingRequests('rider-1');
+    assert.equal(sorted.length, 2);
+    assert.equal(sorted[0].id, 'near-req');
+    assert.equal(sorted[0].nearbyPromptCandidate, true);
+    assert.equal(sorted[1].id, 'far-req');
+    assert.equal(sorted[1].nearbyPromptCandidate, false);
+
+    const dwell = await ai.findNearbyPromptCandidate('rider-1', { latitude: 12.9756, longitude: 77.6056 });
+    assert.equal(dwell.candidate?.id, 'near-req');
+  } finally {
+    client.from = origFrom;
+  }
+});
+
+test('prepareRouteIssue prepares confirmation and confirm records issue collection event', async () => {
+  const client = db();
+  const origFrom = client.from;
+  let insertedEvent = null;
+  let savedConfirmation = null;
+
+  client.from = (table) => ({
+    select() { return this; },
+    eq() { return this; },
+    is() { return this; },
+    gt() { return this; },
+    insert(payload) {
+      if (table === 'app_ai_confirmations') {
+        savedConfirmation = {
+          id: '33333333-3333-4333-8333-333333333333',
+          auth_user_id: payload.auth_user_id,
+          role: payload.role,
+          operation: payload.operation,
+          payload: payload.payload,
+          summary: payload.summary,
+        };
+        return this;
+      }
+      if (table === 'app_collection_events') {
+        insertedEvent = payload;
+        return this;
+      }
+      return this;
+    },
+    update() { return this; },
+    async single() {
+      if (table === 'app_ai_confirmations') return { data: savedConfirmation, error: null };
+      if (table === 'app_collection_events') return { data: { id: 'evt-1', ...insertedEvent }, error: null };
+      return { data: null, error: null };
+    },
+    async maybeSingle() {
+      if (table === 'app_rider_streets') {
+        return { data: { id: 'street-9', street_name: 'Church Street', locality: 'CBD', active: true }, error: null };
+      }
+      if (table === 'app_ai_confirmations') {
+        return { data: savedConfirmation, error: null };
+      }
+      return { data: null, error: null };
+    },
+    async order() {
+      if (table === 'app_rider_streets') {
+        return { data: [{ id: 'street-9', street_name: 'Church Street', locality: 'CBD', active: true }], error: null };
+      }
+      return { data: [], error: null };
+    },
+    then(resolve) {
+      if (table === 'app_resident_rider_assignments') {
+        return Promise.resolve({ data: [], error: null }).then(resolve);
+      }
+      return Promise.resolve({ data: [], error: null }).then(resolve);
+    },
+  });
+
+  try {
+    const prepared = await ai.runTool(
+      { user: { id: 'rider-user-1' } },
+      'rider',
+      'rider-1',
+      'prepareRouteIssue',
+      { streetId: 'street-9', reason: 'Metro roadwork barricade' },
+    );
+    assert.equal(prepared.requiresConfirmation, true);
+    assert.match(prepared.confirmation.summary, /Skip Church Street/);
+
+    const committed = await ai.confirm(
+      { user: { id: 'rider-user-1' } },
+      prepared.confirmation.id,
+      'rider',
+      'rider-1',
+    );
+    assert.equal(committed.recorded, true);
+    assert.equal(insertedEvent.status, 'issue');
+    assert.equal(insertedEvent.note, 'Metro roadwork barricade');
+  } finally {
+    client.from = origFrom;
+  }
+});
+
+test('residentPredictedArrival computes historical window and live speed ETA', async () => {
+  const client = db();
+  const origFrom = client.from;
+  client.from = (table) => ({
+    select() { return this; },
+    eq() { return this; },
+    order() { return this; },
+    async limit() {
+      if (table === 'app_collection_events') {
+        return {
+          data: [
+            { created_at: '2026-12-05T03:00:00.000Z', status: 'completed', app_rider_streets: { street_name: 'Church Street' } }, // 8:30 AM IST
+            { created_at: '2026-12-04T02:45:00.000Z', status: 'completed', app_rider_streets: { street_name: 'Church Street' } }, // 8:15 AM IST
+          ],
+          error: null,
+        };
+      }
+      return { data: [], error: null };
+    },
+    async maybeSingle() {
+      if (table === 'app_resident_rider_assignments') {
+        return { data: { rider_id: 'rider-1', app_riders: { id: 'rider-1', name: 'Ravi', vehicle_number: 'KA-01-1234' } }, error: null };
+      }
+      if (table === 'app_rider_locations') {
+        return {
+          data: {
+            received_at: new Date().toISOString(),
+            state: { latitude: 12.9800, longitude: 77.6056, speed: 5, heading: 180, status: 'active' },
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: null };
+    },
+  });
+
+  try {
+    const eta = await ai.residentPredictedArrival({
+      id: 'res-1',
+      latitude: 12.9756,
+      longitude: 77.6056,
+      street: 'Church Street',
+      locality: 'Shanthala Nagar',
+    });
+    assert.equal(eta.assigned, true);
+    assert.equal(eta.fresh, true);
+    assert.equal(eta.speedKmh, 18);
+    assert.ok(eta.estimatedMinutes >= 1);
+    assert.equal(eta.historicalWindow.sampleCount, 2);
+    assert.equal(eta.historicalWindow.scope, 'street');
+    assert.equal(eta.historicalWindow.label, '8:15 AM – 8:30 AM');
+  } finally {
+    client.from = origFrom;
+  }
+});
+
+test('photoTriageService validates photo, parses Gemini response, persists via storage, and detects 100m duplicates', async () => {
+  const photoTriage = require('../src/services/photoTriageService');
+  const tinyPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+  const parsed = photoTriage.parsePhotoPayload(`data:image/png;base64,${tinyPngBase64}`, '');
+  assert.equal(parsed.mimeType, 'image/png');
+  assert.equal(parsed.ext, 'png');
+
+  process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || 'test-key';
+  const analysis = await photoTriage.analyzeIssuePhoto({
+    imageBase64: tinyPngBase64,
+    mimeType: 'image/png',
+    streetName: 'Church Street',
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return {
+          candidates: [{
+            content: {
+              parts: [{ text: JSON.stringify({ category: 'OVERFLOWING_BIN', severity: 'high', summary: 'Bin overflowing onto footpath.', landmarkHint: 'Blue pharmacy sign' }) }],
+            },
+          }],
+        };
+      },
+    }),
+  });
+  assert.equal(analysis.category, 'OVERFLOWING_BIN');
+  assert.equal(analysis.severity, 'high');
+  assert.equal(analysis.landmarkHint, 'Blue pharmacy sign');
+
+  const fakeStorageClient = {
+    storage: {
+      async getBucket() { return { data: { id: 'service-request-photos' }, error: null }; },
+      from() {
+        return {
+          async upload(path) { return { data: { path }, error: null }; },
+          async createSignedUrl(path) { return { data: { signedUrl: `https://storage.example/${path}?token=abc` }, error: null }; },
+        };
+      },
+    },
+  };
+  const uploaded = await photoTriage.uploadServiceRequestPhoto({
+    residentId: 'res-1',
+    imageBase64: tinyPngBase64,
+    mimeType: 'image/png',
+    supabaseClient: fakeStorageClient,
+  });
+  assert.match(uploaded.photoPath, /^residents\/res-1\/.+\.png$/);
+  assert.match(uploaded.photoUrl, /^https:\/\/storage\.example\//);
+
+  const client = db();
+  const origFrom = client.from;
+  client.from = () => ({
+    select() { return this; },
+    in() { return this; },
+    order() { return this; },
+    async limit() {
+      return {
+        data: [
+          {
+            id: 'req-dup-near',
+            category: 'OVERFLOWING_BIN',
+            status: 'open',
+            description: 'Overflowing bin near gate',
+            street_name: 'Church Street',
+            locality: 'CBD',
+            latitude: 12.97562,
+            longitude: 77.60562,
+            created_at: '2026-12-06T03:00:00.000Z',
+          },
+          {
+            id: 'req-far',
+            category: 'OTHER',
+            status: 'open',
+            description: 'Far away issue',
+            street_name: 'Far Street',
+            locality: 'Other',
+            latitude: 12.9900,
+            longitude: 77.6200,
+            created_at: '2026-12-06T03:00:00.000Z',
+          },
+        ],
+        error: null,
+      };
+    },
+  });
+  try {
+    const duplicates = await photoTriage.findNearbyDuplicateRequests({
+      resident: { latitude: 12.9756, longitude: 77.6056 },
+      radiusMeters: 100,
+    });
+    assert.equal(duplicates.length, 1);
+    assert.equal(duplicates[0].id, 'req-dup-near');
   } finally {
     client.from = origFrom;
   }

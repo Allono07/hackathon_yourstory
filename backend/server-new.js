@@ -28,8 +28,8 @@ class Application {
 
   configureMiddleware() {
     this.app.use(cors({ origin: CORS_ORIGIN }));
-    this.app.use(express.json());
-    this.app.use(express.urlencoded({ extended: true }));
+    this.app.use(express.json({ limit: '6mb' }));
+    this.app.use(express.urlencoded({ extended: true, limit: '6mb' }));
     this.app.use((req, res, next) => {
       if (!req.path.startsWith('/api') && req.path !== '/health') {
         return next();

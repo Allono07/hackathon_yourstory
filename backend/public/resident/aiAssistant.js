@@ -69,7 +69,7 @@ function formatDistance(distanceMeters) {
     : `${(distanceMeters / 1000).toFixed(1)} km away`;
 }
 
-export function initResidentAi({ $, api, L, maplibreGL, show, message, onReportSubmitted }) {
+export function initResidentAi({ $, api, L, maplibreGL, show, message, getProfile, onReportSubmitted }) {
   let socket = null;
   let audioContext = null;
   let mediaStream = null;
@@ -199,6 +199,58 @@ export function initResidentAi({ $, api, L, maplibreGL, show, message, onReportS
     $('aiConfirmYes').disabled = false;
     $('aiConfirmNo').disabled = false;
     card.hidden = false;
+  };
+
+  const renderEtaCard = (eta) => {
+    const box = $('aiEtaBox');
+    if (!eta || typeof eta !== 'object') {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    $('aiEtaEstimate').textContent = !eta.assigned
+      ? 'No assigned vehicle'
+      : (eta.fresh && Number.isFinite(eta.estimatedMinutes))
+        ? `~${eta.estimatedMinutes} min away`
+        : 'Waiting for live movement';
+    const windowPill = $('aiEtaWindow');
+    windowPill.className = 'status-pill';
+    if (eta.historicalWindow?.label) {
+      windowPill.classList.add('is-fresh');
+      windowPill.textContent = `Usual: ${eta.historicalWindow.label}`;
+    } else {
+      windowPill.classList.add('is-stale');
+      windowPill.textContent = 'No history yet';
+    }
+    $('aiEtaSummary').textContent = eta.summary || '';
+  };
+
+  const compressImageFile = async (file) => {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Could not read the selected image.'));
+      reader.readAsDataURL(file);
+    });
+    const img = await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('Unsupported image format.'));
+      image.src = String(dataUrl);
+    });
+    const maxDim = 1280;
+    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    return {
+      previewUrl: jpegDataUrl,
+      imageBase64: jpegDataUrl.split(',')[1] || '',
+      mimeType: 'image/jpeg',
+    };
   };
 
   const renderVehicleCard = (data) => {
@@ -340,7 +392,7 @@ export function initResidentAi({ $, api, L, maplibreGL, show, message, onReportS
       const args = call.args && typeof call.args === 'object' ? call.args : {};
       let result = null;
       try {
-        if (name === 'getVehicleStatus' || name === 'prepareMissedCollectionReport') {
+        if (name === 'getVehicleStatus' || name === 'getPredictedArrival' || name === 'prepareMissedCollectionReport') {
           const apiRes = await api(`/api/ai/resident/tools/${encodeURIComponent(name)}`, { arguments: args });
           result = apiRes.data || {};
           if (name === 'getVehicleStatus') {
@@ -349,6 +401,9 @@ export function initResidentAi({ $, api, L, maplibreGL, show, message, onReportS
               ? `Checked assigned vehicle ${result.vehicle?.vehicleNumber || ''}${result.distanceMeters != null ? ` (${formatDistance(result.distanceMeters)})` : ''}.`
               : 'No vehicle is currently assigned to your collection point.';
             appendTranscript('tool', 'Vehicle status', summary.trim(), false);
+          } else if (name === 'getPredictedArrival') {
+            renderEtaCard(result);
+            appendTranscript('tool', 'Arrival ETA', result.summary || 'Checked predicted arrival window.', false);
           } else if (name === 'prepareMissedCollectionReport') {
             latestSpeech = '';
             if (result.confirmation) setConfirmation(result.confirmation);
@@ -616,6 +671,69 @@ export function initResidentAi({ $, api, L, maplibreGL, show, message, onReportS
   };
 
   $('aiOpenLiveBtn').onclick = () => show('live');
+
+  $('aiCheckEtaBtn').onclick = async () => {
+    const btn = $('aiCheckEtaBtn');
+    btn.disabled = true;
+    setError('');
+    try {
+      const res = await api('/api/ai/resident/eta', undefined, 'GET');
+      renderEtaCard(res.data || {});
+    } catch (error) {
+      setError(error.message || 'Could not calculate predicted arrival right now.');
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  $('aiPhotoBtn').onclick = () => $('aiPhotoInput').click();
+  $('aiPhotoInput').onchange = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    const btn = $('aiPhotoBtn');
+    btn.disabled = true;
+    setError('');
+    $('aiDuplicateNotice').hidden = true;
+    $('aiSeverityPill').hidden = true;
+    try {
+      const compressed = await compressImageFile(file);
+      $('aiPhotoPreview').src = compressed.previewUrl;
+      $('aiPhotoStatus').textContent = 'Analyzing photo with Gemini AI and uploading…';
+      $('aiPhotoPreviewWrap').hidden = false;
+
+      const profile = getProfile ? getProfile() : null;
+      const res = await api('/api/ai/resident/triage-photo', {
+        imageBase64: compressed.imageBase64,
+        mimeType: compressed.mimeType,
+        notes: $('aiPhotoNotes').value.trim(),
+        streetName: profile?.street || '',
+        locality: profile?.locality || '',
+        latitude: profile?.latitude,
+        longitude: profile?.longitude,
+      });
+      const data = res.data || {};
+      const severity = String(data.triage?.severity || 'medium').toLowerCase();
+      const sevPill = $('aiSeverityPill');
+      sevPill.className = `severity-pill is-${severity}`;
+      sevPill.textContent = `Severity: ${severity}`;
+      sevPill.hidden = false;
+      $('aiPhotoStatus').textContent = `Photo saved (${data.triage?.category || 'Issue'}). Review the confirmation card below to submit.`;
+
+      if (Array.isArray(data.duplicates) && data.duplicates.length) {
+        const nearest = data.duplicates[0];
+        const notice = $('aiDuplicateNotice');
+        notice.textContent = `Nearby open report found ${nearest.distanceMeters} m away (${nearest.streetName || 'nearby'}). Submitting will link this photo to help crews prioritize.`;
+        notice.hidden = false;
+      }
+      if (data.confirmation) setConfirmation(data.confirmation);
+    } catch (error) {
+      setError(error.message || 'Could not triage photo. Please try again.');
+      $('aiPhotoStatus').textContent = 'Photo triage failed.';
+    } finally {
+      btn.disabled = false;
+    }
+  };
 
   return {
     stop,

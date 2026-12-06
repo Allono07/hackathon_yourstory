@@ -469,20 +469,35 @@ async function loadReports(){
       const card=document.createElement('article');card.className='card report-card';
       const top=document.createElement('div');top.className='report-card-top';
       const title=document.createElement('strong');title.textContent=formatReportCategory(item.category);
+      const badges=document.createElement('div');badges.className='report-badges';
+      if(item.severity){
+        const sev=String(item.severity).toLowerCase();
+        const sevPill=document.createElement('span');
+        sevPill.className=`severity-pill is-${sev}`;
+        sevPill.textContent=sev;
+        badges.append(sevPill);
+      }
       const pill=document.createElement('span');
       const normalizedStatus=String(item.status||'open').toLowerCase();
       pill.className=`status-pill is-${normalizedStatus}`;
       pill.textContent=formatReportStatus(normalizedStatus);
-      top.append(title,pill);
+      badges.append(pill);
+      top.append(title,badges);
       const desc=document.createElement('p');desc.textContent=item.description||'No description provided.';
       const meta=document.createElement('div');meta.className='report-card-meta';
       const place=[item.street_name,item.locality].filter(Boolean).join(', ');
       if(place){const span=document.createElement('span');span.textContent=place;meta.append(span);}
+      if(item.duplicate_of){const span=document.createElement('span');span.textContent='Linked to nearby open report';meta.append(span);}
       if(item.created_at){
         const when=new Date(item.created_at);
         if(!Number.isNaN(when.getTime())){const span=document.createElement('span');span.textContent=when.toLocaleString();meta.append(span);}
       }
-      card.append(top,desc,meta);
+      card.append(top,desc);
+      if(item.photo_url && /^https?:\/\//i.test(item.photo_url)){
+        const img=document.createElement('img');img.className='report-photo';img.src=item.photo_url;img.alt='Submitted issue photo';img.loading='lazy';
+        card.append(img);
+      }
+      card.append(meta);
       if(item.resolution_note){
         const note=document.createElement('div');note.className='report-resolution';
         note.textContent=`Update: ${item.resolution_note}`;
@@ -495,7 +510,7 @@ async function loadReports(){
     errBox.hidden=false;
   }finally{loading.hidden=true;}
 }
-residentAi=initResidentAi({$,api,L,maplibreGL,show,message,onReportSubmitted:()=>{if(!$('reports').hidden)return loadReports();}});
+residentAi=initResidentAi({$,api,L,maplibreGL,show,message,getProfile:()=>profile,onReportSubmitted:()=>{if(!$('reports').hidden)return loadReports();}});
 let restoringSession=false;
 async function restoreSavedSession(){
   if(restoringSession)return;

@@ -1,10 +1,39 @@
 const geolib = require('geolib');
 const store = require('./userStore');
+const { refreshSignedPhotoUrl } = require('./photoTriageService');
 const { db, result, allRows } = store;
 
 const CATEGORIES = new Set(['MISSED_COLLECTION', 'OVERFLOWING_BIN', 'COLLECTION_ACCESS_ISSUE', 'OTHER', 'ROUTE_ISSUE']);
+const VALID_SEVERITIES = new Set(['low', 'medium', 'high', 'critical']);
 const RIDER_ALLOWED_REQUEST_STATUSES = new Set(['in_progress', 'resolved']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function finiteCoord(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+function isMissingColumnError(error) {
+  const msg = String(error?.message || '').toLowerCase();
+  return error?.code === '42703' || error?.code === 'PGRST204' || msg.includes('column') && msg.includes('does not exist');
+}
+
+function toIstMinutes(isoTimestamp) {
+  const ms = Date.parse(isoTimestamp);
+  if (!Number.isFinite(ms)) return null;
+  const ist = new Date(ms + 330 * 60 * 1000);
+  return ist.getUTCHours() * 60 + ist.getUTCMinutes();
+}
+
+function formatMinutesAsTime(totalMinutes) {
+  const mins = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  const hours24 = Math.floor(mins / 60);
+  const minute = mins % 60;
+  const suffix = hours24 >= 12 ? 'PM' : 'AM';
+  const hours12 = hours24 % 12 || 12;
+  return `${hours12}:${String(minute).padStart(2, '0')} ${suffix}`;
+}
 
 async function assignedRider(residentId) {
   const row = await result(db().from('app_resident_rider_assignments')
@@ -56,8 +85,143 @@ async function residentVehicleStatus(residentOrId) {
 }
 
 async function residentRequests(residentId) {
-  return result(db().from('app_service_requests').select('id,category,status,description,street_name,locality,created_at,updated_at,resolved_at,resolution_note')
-    .eq('resident_id', residentId).order('created_at', { ascending: false }).limit(30));
+  let rows;
+  try {
+    rows = await result(
+      db()
+        .from('app_service_requests')
+        .select('id,category,status,description,street_name,locality,photo_url,photo_path,severity,latitude,longitude,ai_summary,duplicate_of,created_at,updated_at,resolved_at,resolution_note')
+        .eq('resident_id', residentId)
+        .order('created_at', { ascending: false })
+        .limit(30),
+    );
+  } catch (error) {
+    if (!isMissingColumnError(error)) throw error;
+    rows = await result(
+      db()
+        .from('app_service_requests')
+        .select('id,category,status,description,street_name,locality,created_at,updated_at,resolved_at,resolution_note')
+        .eq('resident_id', residentId)
+        .order('created_at', { ascending: false })
+        .limit(30),
+    );
+  }
+  return Promise.all(
+    (rows || []).map(async (row) => {
+      if (row.photo_path && !row.photo_url) {
+        const refreshed = await refreshSignedPhotoUrl(row.photo_path);
+        if (refreshed) return { ...row, photo_url: refreshed };
+      }
+      return row;
+    }),
+  );
+}
+
+async function residentPredictedArrival(residentOrId) {
+  const vehicleStatus = await residentVehicleStatus(residentOrId);
+  if (!vehicleStatus.assigned) {
+    return {
+      assigned: false,
+      fresh: false,
+      status: 'unassigned',
+      vehicleNumber: null,
+      distanceMeters: null,
+      speedKmh: null,
+      estimatedMinutes: null,
+      historicalWindow: { sampleCount: 0, scope: 'none', label: null },
+      summary: 'No collection vehicle is currently assigned to your home.',
+    };
+  }
+
+  const riderId = vehicleStatus.vehicle?.riderId || null;
+  let historicalEvents = [];
+  if (riderId) {
+    try {
+      historicalEvents = await result(
+        db()
+          .from('app_collection_events')
+          .select('created_at,status,app_rider_streets(street_name,locality)')
+          .eq('rider_id', riderId)
+          .eq('status', 'completed')
+          .order('created_at', { ascending: false })
+          .limit(30),
+      );
+    } catch (_) {
+      historicalEvents = [];
+    }
+  }
+
+  const residentStreet = String(vehicleStatus.resident?.street || '').trim().toLowerCase();
+  const streetMatches = (historicalEvents || []).filter((evt) => {
+    const s = String(evt?.app_rider_streets?.street_name || '').trim().toLowerCase();
+    return Boolean(residentStreet && s && (s.includes(residentStreet) || residentStreet.includes(s)));
+  });
+  const selectedEvents = streetMatches.length >= 2 ? streetMatches : (historicalEvents || []);
+  const scope = streetMatches.length >= 2 ? 'street' : (selectedEvents.length ? 'rider_route' : 'none');
+
+  const minuteValues = selectedEvents
+    .map((evt) => toIstMinutes(evt.created_at))
+    .filter((m) => m !== null)
+    .sort((a, b) => a - b);
+
+  let historicalWindow = { sampleCount: minuteValues.length, scope, earliestTime: null, latestTime: null, medianTime: null, label: null };
+  if (minuteValues.length) {
+    const earliest = minuteValues[0];
+    const latest = minuteValues[minuteValues.length - 1];
+    const median = minuteValues[Math.floor(minuteValues.length / 2)];
+    const earliestTime = formatMinutesAsTime(earliest);
+    const latestTime = formatMinutesAsTime(latest);
+    const medianTime = formatMinutesAsTime(median);
+    historicalWindow = {
+      sampleCount: minuteValues.length,
+      scope,
+      earliestTime,
+      latestTime,
+      medianTime,
+      label: earliestTime === latestTime ? `Around ${medianTime}` : `${earliestTime} – ${latestTime}`,
+    };
+  }
+
+  const rawSpeedMs = Number(vehicleStatus.location?.speed);
+  const hasLiveSpeed = Number.isFinite(rawSpeedMs) && rawSpeedMs >= 0.8;
+  const effectiveSpeedMs = hasLiveSpeed ? rawSpeedMs : 3.89; // ~14 km/h typical Bengaluru urban pickup pace
+  const speedKmh = Number.isFinite(rawSpeedMs) && rawSpeedMs >= 0
+    ? Math.round(rawSpeedMs * 3.6)
+    : null;
+
+  let estimatedMinutes = null;
+  if (vehicleStatus.fresh && Number.isFinite(vehicleStatus.distanceMeters)) {
+    estimatedMinutes = vehicleStatus.distanceMeters <= 40
+      ? 1
+      : Math.max(1, Math.round(vehicleStatus.distanceMeters / effectiveSpeedMs / 60));
+  }
+
+  const parts = [];
+  const vehicleLabel = vehicleStatus.vehicle?.vehicleNumber || vehicleStatus.vehicle?.riderName || 'Assigned vehicle';
+  if (vehicleStatus.fresh && estimatedMinutes !== null) {
+    parts.push(`${vehicleLabel} is ${Math.round(vehicleStatus.distanceMeters)} m away (approx. ${estimatedMinutes} min${speedKmh != null ? ` at ${speedKmh} km/h` : ''}).`);
+  } else {
+    parts.push(`${vehicleLabel} is not broadcasting fresh live movement right now.`);
+  }
+  if (historicalWindow.label) {
+    parts.push(`Based on ${historicalWindow.sampleCount} recent collection${historicalWindow.sampleCount === 1 ? '' : 's'}, typical arrival is ${historicalWindow.label}.`);
+  } else {
+    parts.push('No past collection timestamps recorded on this route yet.');
+  }
+
+  return {
+    assigned: true,
+    fresh: Boolean(vehicleStatus.fresh),
+    status: vehicleStatus.status,
+    vehicleNumber: vehicleStatus.vehicle?.vehicleNumber || null,
+    distanceMeters: vehicleStatus.distanceMeters ?? null,
+    speedKmh,
+    heading: vehicleStatus.location?.heading ?? null,
+    estimatedMinutes,
+    usedDefaultUrbanSpeed: Boolean(vehicleStatus.fresh && !hasLiveSpeed),
+    historicalWindow,
+    summary: parts.join(' '),
+  };
 }
 
 async function createRequest(resident, input) {
@@ -65,23 +229,199 @@ async function createRequest(resident, input) {
   const description = String(input.description || '').trim().slice(0, 2000);
   if (!CATEGORIES.has(category) || description.length < 3) throw Object.assign(new Error('Provide a valid request category and description'), { statusCode: 400 });
   const assignment = await assignedRider(resident.id);
-  const row = await result(db().from('app_service_requests').insert({
-    resident_id: resident.id, assigned_rider_id: assignment?.rider_id || null,
-    category, description, street_name: String(input.streetName || resident.street || '').trim().slice(0,160) || null,
-    locality: String(input.locality || resident.locality || '').trim().slice(0,160) || null,
-  }).select('id,category,status,description,street_name,locality,created_at').single());
-  return row;
+  const severity = VALID_SEVERITIES.has(String(input.severity || '').toLowerCase())
+    ? String(input.severity).toLowerCase()
+    : null;
+  const lat = finiteCoord(input.latitude) ?? finiteCoord(resident.latitude);
+  const lng = finiteCoord(input.longitude) ?? finiteCoord(resident.longitude);
+  const duplicateOf = UUID_RE.test(String(input.duplicateOf || '')) ? String(input.duplicateOf) : null;
+
+  const corePayload = {
+    resident_id: resident.id,
+    assigned_rider_id: assignment?.rider_id || null,
+    category,
+    description,
+    street_name: String(input.streetName || resident.street || '').trim().slice(0, 160) || null,
+    locality: String(input.locality || resident.locality || '').trim().slice(0, 160) || null,
+  };
+  const extendedPayload = {
+    ...corePayload,
+    ...(input.photoUrl ? { photo_url: String(input.photoUrl).slice(0, 2048) } : {}),
+    ...(input.photoPath ? { photo_path: String(input.photoPath).slice(0, 500) } : {}),
+    ...(severity ? { severity } : {}),
+    ...(lat !== null ? { latitude: lat } : {}),
+    ...(lng !== null ? { longitude: lng } : {}),
+    ...(input.aiSummary ? { ai_summary: String(input.aiSummary).slice(0, 500) } : {}),
+    ...(duplicateOf ? { duplicate_of: duplicateOf } : {}),
+  };
+
+  try {
+    return await result(
+      db()
+        .from('app_service_requests')
+        .insert(extendedPayload)
+        .select('id,category,status,description,street_name,locality,photo_url,photo_path,severity,latitude,longitude,ai_summary,duplicate_of,created_at')
+        .single(),
+    );
+  } catch (error) {
+    if (!isMissingColumnError(error)) throw error;
+    return result(
+      db()
+        .from('app_service_requests')
+        .insert(corePayload)
+        .select('id,category,status,description,street_name,locality,created_at')
+        .single(),
+    );
+  }
 }
 
 async function riderStreets(riderId) {
   return result(db().from('app_rider_streets').select('id,street_name,locality,active').eq('rider_id', riderId).eq('active', true).order('street_name'));
 }
 
-async function pendingRequests(riderId) {
-  return result(db().from('app_service_requests')
-    .select('id,category,status,description,street_name,locality,resolution_note,created_at,updated_at')
-    .eq('assigned_rider_id',riderId).in('status',['open','acknowledged','in_progress'])
-    .order('created_at',{ascending:true}).limit(50));
+async function pendingRequests(riderId, riderCoordsOverride = null) {
+  let rows;
+  try {
+    rows = await result(
+      db()
+        .from('app_service_requests')
+        .select('id,category,status,description,street_name,locality,photo_url,severity,latitude,longitude,resolution_note,created_at,updated_at,app_residents(latitude,longitude)')
+        .eq('assigned_rider_id', riderId)
+        .in('status', ['open', 'acknowledged', 'in_progress'])
+        .order('created_at', { ascending: true })
+        .limit(50),
+    );
+  } catch (error) {
+    if (!isMissingColumnError(error)) throw error;
+    rows = await result(
+      db()
+        .from('app_service_requests')
+        .select('id,category,status,description,street_name,locality,resolution_note,created_at,updated_at,app_residents(latitude,longitude)')
+        .eq('assigned_rider_id', riderId)
+        .in('status', ['open', 'acknowledged', 'in_progress'])
+        .order('created_at', { ascending: true })
+        .limit(50),
+    );
+  }
+
+  let riderLat = finiteCoord(riderCoordsOverride?.latitude);
+  let riderLng = finiteCoord(riderCoordsOverride?.longitude);
+  if (riderLat === null || riderLng === null) {
+    const loc = await result(
+      db()
+        .from('app_rider_locations')
+        .select('state')
+        .eq('rider_id', riderId)
+        .maybeSingle(),
+    );
+    riderLat = finiteCoord(loc?.state?.latitude);
+    riderLng = finiteCoord(loc?.state?.longitude);
+  }
+  const hasRiderCoords = riderLat !== null && riderLng !== null;
+
+  const enriched = (rows || []).map((row) => {
+    const reqLat = finiteCoord(row.latitude) ?? finiteCoord(row.app_residents?.latitude);
+    const reqLng = finiteCoord(row.longitude) ?? finiteCoord(row.app_residents?.longitude);
+    const hasReqCoords = reqLat !== null && reqLng !== null;
+    const distanceMeters = hasRiderCoords && hasReqCoords
+      ? geolib.getDistance(
+          { latitude: riderLat, longitude: riderLng },
+          { latitude: reqLat, longitude: reqLng },
+        )
+      : null;
+    const { app_residents: _residentMeta, ...cleanRow } = row;
+    return {
+      ...cleanRow,
+      latitude: hasReqCoords ? reqLat : null,
+      longitude: hasReqCoords ? reqLng : null,
+      distanceMeters,
+      nearbyPromptCandidate: distanceMeters !== null && distanceMeters <= 60,
+    };
+  });
+
+  enriched.sort((a, b) => {
+    const distA = a.distanceMeters ?? Number.POSITIVE_INFINITY;
+    const distB = b.distanceMeters ?? Number.POSITIVE_INFINITY;
+    if (distA !== distB) return distA - distB;
+    return Date.parse(a.created_at || 0) - Date.parse(b.created_at || 0);
+  });
+  return enriched;
+}
+
+async function findNearbyPromptCandidate(riderId, coords = {}) {
+  const requests = await pendingRequests(riderId, coords);
+  const candidate = requests.find((item) => item.nearbyPromptCandidate) || null;
+  return { candidate };
+}
+
+async function recordRouteIssue(riderId, input) {
+  const streetId = String(input?.streetId || '');
+  const street = await result(
+    db()
+      .from('app_rider_streets')
+      .select('id,street_name,locality')
+      .eq('id', streetId)
+      .eq('rider_id', riderId)
+      .eq('active', true)
+      .maybeSingle(),
+  );
+  if (!street) throw Object.assign(new Error('That street is not assigned to your rider account'), { statusCode: 403 });
+  const reason = String(input?.reason || input?.note || '').trim().slice(0, 1000);
+  if (reason.length < 3) throw Object.assign(new Error('Provide a short reason for skipping or reporting a route issue'), { statusCode: 400 });
+
+  const event = await result(
+    db()
+      .from('app_collection_events')
+      .insert({ rider_id: riderId, street_id: streetId, status: 'issue', note: reason })
+      .select('id,status,note,created_at,street_id')
+      .single(),
+  );
+
+  let notifiedResidentsCount = 0;
+  try {
+    const assignments = await result(
+      db()
+        .from('app_resident_rider_assignments')
+        .select('resident_id,app_residents(id,name,street,locality,phone_number,communications_enabled,notification_preference,web_calls_enabled)')
+        .eq('rider_id', riderId),
+    );
+    const streetLower = street.street_name.trim().toLowerCase();
+    const affected = (assignments || [])
+      .map((a) => a.app_residents)
+      .filter((r) => r && String(r.street || '').trim().toLowerCase() === streetLower);
+    if (affected.length) {
+      const notificationService = require('./notificationService');
+      const deliveries = await Promise.allSettled(
+        affected.map((resRow) =>
+          notificationService.sendRouteIssueNotification(
+            {
+              id: resRow.id,
+              name: resRow.name,
+              street: resRow.street,
+              locality: resRow.locality,
+              phoneNumber: resRow.phone_number,
+              communicationsEnabled: resRow.communications_enabled !== false,
+              notificationPreference: resRow.notification_preference || 'push',
+              webCallsEnabled: Boolean(resRow.web_calls_enabled),
+            },
+            riderId,
+            street.street_name,
+            reason,
+          ),
+        ),
+      );
+      notifiedResidentsCount = deliveries.filter((d) => d.status === 'fulfilled' && d.value?.sent).length;
+    }
+  } catch (_) {}
+
+  return {
+    recorded: true,
+    event,
+    streetName: street.street_name,
+    locality: street.locality || '',
+    reason,
+    notifiedResidentsCount,
+  };
 }
 
 async function recordCollection(riderId, input) {
@@ -144,6 +484,7 @@ async function runTool(identity, role, riderId, name, args={}) {
     const resident=await store.getByAuth(identity.user.id);
     if(!resident)throw Object.assign(new Error('Complete your resident profile first'),{statusCode:404});
     if(name==='getVehicleStatus')return residentVehicleStatus(resident);
+    if(name==='getPredictedArrival')return residentPredictedArrival(resident);
     if(name==='prepareMissedCollectionReport'){
       const payload={category:'MISSED_COLLECTION',description:String(args.description||''),streetName:args.streetName,locality:args.locality};
       const description=payload.description.trim();
@@ -197,6 +538,23 @@ async function runTool(identity, role, riderId, name, args={}) {
         confirmation:await prepareConfirmation(identity,'rider','update_service_request',{riderId,requestId:requestRow.id,status,note},summary),
       };
     }
+    if(name==='prepareRouteIssue'){
+      const streetId=String(args.streetId||'');
+      const streets=await riderStreets(riderId);
+      const street=streets.find(item=>item.id===streetId);
+      if(!street)throw Object.assign(new Error('That street is not assigned to your rider account'),{statusCode:403});
+      const reason=String(args.reason||args.note||'').trim().slice(0,1000);
+      if(reason.length<3)throw Object.assign(new Error('State the reason for skipping the street (at least 3 characters)'),{statusCode:400});
+      const streetLabel=street.locality?`${street.street_name}, ${street.locality}`:street.street_name;
+      const summary=`Skip ${streetLabel} due to route issue (${reason}) and notify residents`;
+      return {
+        requiresConfirmation:true,
+        streetName:street.street_name,
+        locality:street.locality||'',
+        reason,
+        confirmation:await prepareConfirmation(identity,'rider','report_route_issue',{riderId,streetId,reason},summary),
+      };
+    }
   }
   throw Object.assign(new Error('Tool is not allowed for this account'),{statusCode:403});
 }
@@ -225,6 +583,8 @@ async function confirm(identity, confirmationId, role, riderId = null) {
       return await recordCollection(riderId, action.payload);
     if (role === 'rider' && action.operation === 'update_service_request')
       return await updateRiderRequestStatus(riderId, action.payload);
+    if (role === 'rider' && action.operation === 'report_route_issue')
+      return await recordRouteIssue(riderId, action.payload);
     throw Object.assign(new Error('Unsupported confirmation operation'), { statusCode:400 });
   } catch (error) {
     const { error: restoreError } = await db().from('app_ai_confirmations')
@@ -345,4 +705,4 @@ async function getAdminAnalytics() {
   };
 }
 
-module.exports = { assignedRider, residentVehicleStatus, residentRequests, createRequest, riderStreets, pendingRequests, recordCollection, updateRiderRequestStatus, getAdminAnalytics, prepareConfirmation, runTool, confirm };
+module.exports = { assignedRider, residentVehicleStatus, residentPredictedArrival, residentRequests, createRequest, riderStreets, pendingRequests, findNearbyPromptCandidate, recordCollection, recordRouteIssue, updateRiderRequestStatus, getAdminAnalytics, prepareConfirmation, runTool, confirm };
