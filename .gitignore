@@ -1,0 +1,50 @@
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*.iml
+*.ipr
+*.iws
+
+# Secrets & environment config
+.env
+.env.local
+.env.*.local
+*.jks
+*.keystore
+key.properties
+**/google-services.json
+**/GoogleService-Info.plist
+backend/src/config/asas.json
+backend/src/config/service_1.json
+backend/src/config/service-account.json
+
+# Node backend
+backend/node_modules/
+backend/logs/
+backend/dist/
+backend/build/
+backend/tmp/
+*.log
+
+# Flutter / Android / iOS build artifacts
+**/.dart_tool/
+**/.flutter-plugins-dependencies
+**/.pub-cache/
+**/.pub/
+**/build/
+**/coverage/
+**/android/.gradle/
+**/android/app/debug/
+**/android/app/profile/
+**/android/app/release/
+**/ios/Pods/
+**/ios/Flutter/.last_build_id
+**/ios/.symlinks/
+**/macos/Flutter/ephemeral/
+**/windows/flutter/ephemeral/
+**/linux/flutter/ephemeral/
+resident/demo_website/
