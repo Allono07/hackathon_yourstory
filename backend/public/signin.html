@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"><script src="/loading-screen.js"></script>
+  <title>Join Trashbuddy Beta</title>
+  <link rel="icon" href="/logo.png?v=2" type="image/png">
+  <script src="/js/analytics.js" defer></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --primary: #16a34a;
+      --primary-hover: #15803d;
+      --primary-light: #dcfce7;
+      --text-main: #1e293b;
+      --text-muted: #64748b;
+      --bg-color: #ffffff;
+      --surface-color: #ffffff;
+      --border-color: #e2e8f0;
+      --error-color: #ef4444;
+    }
+
+    
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      min-height: 100vh;
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .navbar {
+        padding: 1.5rem 2rem;
+        display: flex;
+        align-items: center;
+        background: transparent;
+    }
+
+    .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-weight: 700;
+        font-size: 1.25rem;
+        color: var(--text-main);
+        text-decoration: none;
+    }
+
+    .brand img {
+        height: 32px;
+        width: auto;
+        border-radius: 6px;
+    }
+
+    .main-container {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .card {
+      width: min(440px, 100%);
+      background: var(--surface-color);
+      border: 1px solid var(--border-color);
+      border-radius: 16px;
+      padding: 32px;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.01);
+    }
+
+    h1 { font-size: 24px; font-weight: 700; margin-bottom: 8px; letter-spacing: -0.01em; }
+    .sub { color: var(--text-muted); font-size: 15px; margin-bottom: 24px; line-height: 1.5; }
+    
+    label { display: block; font-size: 13px; font-weight: 500; color: var(--text-main); margin: 16px 0 6px; }
+    
+    input {
+      width: 100%; padding: 12px 16px; border-radius: 8px;
+      border: 1px solid var(--border-color);
+      background: #fff; color: var(--text-main); font-size: 15px;
+      transition: all 0.2s ease;
+      font-family: 'Inter', sans-serif;
+    }
+    input::placeholder { color: #cbd5e1; }
+    input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-light); }
+    
+    .otp-input { letter-spacing: 0.5em; text-align: center; font-size: 24px; font-weight: 700; }
+    
+    .btn {
+      width: 100%; margin-top: 24px; padding: 12px; border: none; border-radius: 8px;
+      font-weight: 600; font-size: 15px; cursor: pointer; min-height: 48px;
+      transition: all 0.2s ease;
+    }
+    .btn-primary {
+      background-color: var(--primary); color: #fff;
+      box-shadow: 0 4px 12px rgba(22, 163, 74, 0.2);
+    }
+    .btn-primary:hover:not(:disabled) { background-color: var(--primary-hover); transform: translateY(-1px); }
+    .btn-secondary { background: var(--bg-color); color: var(--text-main); border: 1px solid var(--border-color); }
+    .btn-secondary:hover:not(:disabled) { background: #f1f5f9; }
+    
+    .btn-link {
+      background: none; border: none; color: var(--primary); margin-top: 16px; cursor: pointer;
+      font-size: 14px; width: 100%; font-weight: 500;
+    }
+    .btn-link:hover:not(:disabled) { text-decoration: underline; }
+    
+    .btn:disabled, .btn-link:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    
+    .error { color: var(--error-color); font-size: 13px; margin-top: 12px; min-height: 18px; font-weight: 500; }
+    .muted { color: var(--text-muted); font-size: 13px; margin-top: 12px; text-align: center; }
+    
+    .hidden { display: none !important; }
+    .success-icon { font-size: 56px; text-align: center; margin: 0 0 16px; }
+    
+    .step-indicator { display: flex; gap: 8px; margin-bottom: 24px; }
+    .step { flex: 1; height: 4px; border-radius: 999px; background: var(--border-color); }
+    .step.active { background: var(--primary); }
+    
+    .actions-stack { display: grid; gap: 12px; margin-top: 24px; }
+    a.back { color: var(--text-muted); font-size: 14px; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; margin-bottom: 20px; font-weight: 500; transition: color 0.2s; }
+    a.back:hover { color: var(--text-main); }
+  </style>
+  <link rel="stylesheet" href="/css/design.css">
+</head>
+<body class="signin-page">
+<header class="site-header"><a class="brand" href="/" aria-label="Trashbuddy home"><img src="/logo.png?v=2" alt="" width="36" height="36"><span>trashbuddy<span class="brand-dot">.</span></span></a><nav class="site-nav" aria-label="Main navigation"><a href="/" >Home</a><a href="/dashboard" >Live dashboard</a><a href="https://www.trashbuddy.in/simulationdashboard" target="_blank" rel="noopener noreferrer">Simulation</a><a href="/signin" aria-current="page">Join Beta Program <span aria-hidden="true">↗</span></a></nav></header>
+
+  <main class="main-container">
+    <section class="signup-story"><span class="eyebrow">Good things start close to home</span><h2>Your street.<br> Your community.<br> <em>Your better tomorrow.</em></h2><p>Be part of a simpler, smarter way to keep your neighbourhood clean.</p><a class="btn btn-secondary signup-simulation-cta" href="https://www.trashbuddy.in/simulationdashboard" target="_blank" rel="noopener noreferrer">Try the simulation dashboard</a><div class="signup-benefits"><div><span>01</span><div><strong>Stay in track</strong><p>See BBMP Auto on the Live Map</p></div></div><div><span>02</span><div><strong>Help shape what’s next</strong><p>Join our early community and build with us.</p></div></div></div><div class="story-footer">A small step for you. A cleaner city for everyone.</div></section>
+    <div class="card">
+      <a href="/" class="back">← Back to home</a>
+
+      <div id="formStep">
+        <div class="step-indicator">
+          <div class="step active" id="step1"></div>
+          <div class="step" id="step2"></div>
+          <div class="step" id="step3"></div>
+        </div>
+        <span class="eyebrow">Welcome to Trashbuddy</span><h1>Let’s get you started.</h1>
+        <p class="sub">Tell us about yourself. We’ll email a 4-digit code to verify your access.</p>
+
+        <form id="signupForm">
+          <label for="name">Full name</label>
+          <input id="name" required autocomplete="name" placeholder="Your full name">
+
+          <label for="email">Email address</label>
+          <input id="email" type="email" required autocomplete="email" placeholder="you@example.com">
+
+          <label for="location">Location (area / street)</label>
+          <input id="location" required placeholder="e.g. SG Palya, Bangalore">
+
+          <label for="pincode">Pincode</label>
+          <input id="pincode" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="560029">
+
+          <button type="submit" class="btn btn-primary" id="submitBtn">Continue with email →</button>
+        </form>
+        <p class="error" id="formError" role="alert"></p>
+      </div>
+
+      <div id="otpStep" class="hidden">
+        <div class="step-indicator">
+          <div class="step active"></div>
+          <div class="step active"></div>
+          <div class="step"></div>
+        </div>
+        <h1>Verify email</h1>
+        <p class="sub">Enter the 4-digit code sent to <strong id="otpEmail" style="color:var(--text-main);"></strong></p>
+
+        <label for="otp" style="text-align: center;">Security Code</label>
+        <input id="otp" autocomplete="one-time-code" class="otp-input" maxlength="4" inputmode="numeric" pattern="[0-9]{4}" placeholder="0000">
+
+        <button class="btn btn-primary" id="verifyBtn">Verify & join beta</button>
+        <button class="btn-link" id="resendBtn" disabled>Resend OTP</button>
+        <p class="muted" id="resendHint">Resend available in 5:00</p>
+        <p class="error" id="otpError" role="alert"></p>
+      </div>
+
+      <div id="successStep" class="hidden">
+        <div class="step-indicator">
+          <div class="step active"></div>
+          <div class="step active"></div>
+          <div class="step active"></div>
+        </div>
+        <div class="success-icon">🎉</div>
+        <h1 style="text-align: center;">You’re in!</h1>
+        <p class="sub" style="text-align: center;">Thanks for joining the Trashbuddy beta. Your details have been saved securely.</p>
+        <div class="actions-stack">
+          <a href="/dashboard" class="btn btn-primary" style="text-align:center;text-decoration:none;display:flex;align-items:center;justify-content:center">Go to Dashboard</a>
+          <a href="#" id="simulationBtn" class="btn btn-secondary" style="text-align:center;text-decoration:none;display:flex;align-items:center;justify-content:center">Open Simulation Dashboard</a>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    let signupEmail = '';
+    let resendTimer = null;
+    let resendSeconds = 0;
+    let simulationUrl = 'https://www.trashbuddy.in/simulationdashboard/';
+
+    function logEvent(name, params) {
+      if (window.TrashBuddyAnalytics) {
+        window.TrashBuddyAnalytics.logEvent(name, params);
+      }
+    }
+
+    function showStep(step) {
+      document.getElementById('formStep').classList.toggle('hidden', step !== 'form');
+      document.getElementById('otpStep').classList.toggle('hidden', step !== 'otp');
+      document.getElementById('successStep').classList.toggle('hidden', step !== 'success');
+    }
+
+    function setError(id, message) {
+      document.getElementById(id).textContent = message || '';
+    }
+
+    function startResendCountdown(seconds) {
+      resendSeconds = seconds;
+      const resendBtn = document.getElementById('resendBtn');
+      const resendHint = document.getElementById('resendHint');
+      resendBtn.disabled = true;
+
+      clearInterval(resendTimer);
+      resendTimer = setInterval(() => {
+        const mins = Math.floor(resendSeconds / 60);
+        const secs = resendSeconds % 60;
+        resendHint.textContent = `Resend available in ${mins}:${String(secs).padStart(2, '0')}`;
+        if (resendSeconds <= 0) {
+          clearInterval(resendTimer);
+          resendBtn.disabled = false;
+          resendHint.textContent = 'You can resend the OTP now';
+          return;
+        }
+        resendSeconds -= 1;
+      }, 1000);
+    }
+
+    async function loadConfig() {
+      try {
+        const res = await fetch('/api/public/config');
+        const data = await res.json();
+        if (data.simulationDashboardUrl) {
+          simulationUrl = data.simulationDashboardUrl;
+        }
+        document.getElementById('simulationBtn').href = simulationUrl;
+      } catch (_) {}
+    }
+
+    document.getElementById('signupForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      setError('formError', '');
+      logEvent('beta_application_submit_click');
+
+      const payload = {
+        name: document.getElementById('name').value.trim(),
+        email: document.getElementById('email').value.trim(),
+        location: document.getElementById('location').value.trim(),
+        pincode: document.getElementById('pincode').value.trim(),
+      };
+
+      const submitBtn = document.getElementById('submitBtn');
+      const originalText = submitBtn.textContent;
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Submitting...';
+
+      try {
+        const res = await fetch('/api/beta/request-otp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || 'Could not send OTP');
+
+        signupEmail = data.email;
+        document.getElementById('otpEmail').textContent = signupEmail;
+        showStep('otp');
+        startResendCountdown(data.resendAvailableInSeconds || 300);
+      } catch (err) {
+        setError('formError', err.message);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = originalText;
+      }
+    });
+
+    document.getElementById('verifyBtn').addEventListener('click', async () => {
+      setError('otpError', '');
+      const otp = document.getElementById('otp').value.trim();
+      const verifyBtn = document.getElementById('verifyBtn');
+      const originalText = verifyBtn.textContent;
+      verifyBtn.disabled = true;
+      verifyBtn.textContent = 'Verifying...';
+
+      try {
+        const res = await fetch('/api/beta/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: signupEmail, otp }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || 'Verification failed');
+
+        logEvent('beta_application_submitted', { email: signupEmail });
+        showStep('success');
+      } catch (err) {
+        setError('otpError', err.message);
+      } finally {
+        verifyBtn.disabled = false;
+        verifyBtn.textContent = originalText;
+      }
+    });
+
+    document.getElementById('resendBtn').addEventListener('click', async () => {
+      setError('otpError', '');
+      const resendBtn = document.getElementById('resendBtn');
+      resendBtn.disabled = true;
+
+      try {
+        const res = await fetch('/api/beta/resend-otp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: signupEmail }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          if (data.retryAfterSeconds) startResendCountdown(data.retryAfterSeconds);
+          throw new Error(data.message || 'Could not resend OTP');
+        }
+        startResendCountdown(data.resendAvailableInSeconds || 300);
+      } catch (err) {
+        setError('otpError', err.message);
+        if (err.message.includes('Resend available')) {
+          const match = err.message.match(/(\d+)s/);
+          if (match) startResendCountdown(parseInt(match[1], 10));
+        }
+      }
+    });
+
+    window.addEventListener('load', () => {
+      loadConfig();
+      logEvent('beta_signup_page_view');
+    });
+  </script>
+</body>
+</html>

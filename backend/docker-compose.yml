@@ -1,0 +1,14 @@
+version: '3.8'
+
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      - PORT=3000
+      - PROXIMITY_THRESHOLD=30
+      - ALERT_COOLDOWN=3
+    restart: always

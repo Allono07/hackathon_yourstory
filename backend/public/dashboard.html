@@ -1,0 +1,995 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"><script src="/loading-screen.js"></script>
+  <meta name="theme-color" content="#064e3b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Trash Buddy — Live Map</title>
+  <link rel="icon" href="/logo.png?v=2" type="image/png">
+  <script src="/js/analytics.js" defer></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    [data-admin-only][hidden], #tabs[hidden] { display: none !important; }
+
+    :root {
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --sidebar-width: 340px;
+      --sheet-collapsed: 72px;
+      --sheet-expanded: min(72vh, 560px);
+    }
+
+    html, body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #0f172a;
+      color: #e2e8f0;
+      height: 100%;
+      overflow: hidden;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr var(--sidebar-width);
+      height: 100dvh;
+      height: 100vh;
+    }
+
+    .map-wrap {
+      position: relative;
+      min-height: 0;
+    }
+
+    #map {
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    .top-bar {
+      position: absolute;
+      top: calc(12px + var(--safe-top));
+      left: 12px;
+      right: 12px;
+      z-index: 1000;
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+      flex-wrap: wrap;
+      pointer-events: none;
+    }
+
+    .top-bar > * { pointer-events: auto; }
+
+    .card {
+      background: rgba(15, 23, 42, 0.94);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 14px;
+      padding: 10px 14px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+    }
+
+    .title { font-size: 16px; font-weight: 700; line-height: 1.2; }
+    .subtitle { font-size: 11px; color: #94a3b8; margin-top: 2px; display: none; }
+
+    .top-meta {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin-left: auto;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      min-height: 44px;
+    }
+
+    .badge.active {
+      background: rgba(34, 197, 94, 0.15);
+      color: #4ade80;
+      border: 1px solid rgba(74, 222, 128, 0.35);
+    }
+
+    .badge.stopped {
+      background: rgba(239, 68, 68, 0.15);
+      color: #f87171;
+      border: 1px solid rgba(248, 113, 113, 0.35);
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+
+    .badge.active .dot { animation: pulse 1.5s infinite; }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.5; transform: scale(0.85); }
+    }
+
+    .ws-status {
+      font-size: 11px;
+      color: #94a3b8;
+      display: flex;
+      align-items: center;
+      min-height: 44px;
+      white-space: nowrap;
+    }
+
+    .ws-status.online { color: #4ade80; }
+
+    .map-btn {
+      position: absolute;
+      z-index: 1000;
+      right: 12px;
+      bottom: calc(12px + var(--safe-bottom));
+      width: 48px;
+      height: 48px;
+      border: none;
+      border-radius: 50%;
+      background: rgba(15, 23, 42, 0.94);
+      color: #e2e8f0;
+      font-size: 20px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .sidebar {
+      background: #111827;
+      border-left: 1px solid #1f2937;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .sheet-handle {
+      display: none;
+    }
+
+    .tabs {
+      display: none;
+    }
+
+    .panel-content {
+      flex: 1;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
+    }
+
+    .tab-panel { display: block; }
+    .tab-panel.hidden { display: none; }
+
+    .section {
+      padding: 16px;
+      border-bottom: 1px solid #1f2937;
+    }
+
+    .section h2 {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #94a3b8;
+      margin-bottom: 10px;
+    }
+
+    .info-grid { display: grid; gap: 8px; }
+
+    .info-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 14px;
+      line-height: 1.4;
+      padding: 2px 0;
+    }
+
+    .info-row span:first-child { color: #94a3b8; flex-shrink: 0; }
+    .info-row span:last-child {
+      font-weight: 600;
+      text-align: right;
+      word-break: break-all;
+    }
+
+    .resident-item, .alert-item {
+      background: #1f2937;
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 8px;
+      font-size: 14px;
+    }
+
+    .resident-item .name, .alert-item .title {
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+
+    .muted { color: #94a3b8; font-size: 12px; line-height: 1.45; }
+
+    .resident-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      margin-bottom: 6px;
+    }
+
+    .resident-item.disabled {
+      opacity: 0.65;
+      border: 1px dashed #475569;
+    }
+
+    .chip {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 3px 8px;
+      border-radius: 999px;
+      margin-top: 6px;
+    }
+
+    .chip.on { background: rgba(34,197,94,0.15); color: #4ade80; }
+    .chip.off { background: rgba(239,68,68,0.15); color: #f87171; }
+
+    .alert-item.success { border-left: 3px solid #22c55e; }
+    .alert-item.skip { border-left: 3px solid #f59e0b; }
+
+    .empty {
+      color: #64748b;
+      font-size: 13px;
+      text-align: center;
+      padding: 20px 0;
+    }
+
+    /* Desktop */
+    @media (min-width: 901px) {
+      .subtitle { display: block; }
+      .title { font-size: 18px; }
+      .map-btn { bottom: 24px; }
+      .desktop-only { display: block; }
+      .mobile-section { display: none; }
+    }
+
+    /* Mobile */
+    @media (max-width: 900px) {
+      .layout {
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr auto;
+      }
+
+      .subtitle { display: none; }
+
+      .top-bar {
+        flex-wrap: nowrap;
+        align-items: center;
+      }
+
+      .top-bar .card:first-child {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .top-meta {
+        margin-left: 0;
+        flex-shrink: 0;
+      }
+
+      .ws-status .ws-label { display: none; }
+
+      .map-wrap {
+        min-height: 0;
+      }
+
+      .map-btn {
+        bottom: calc(var(--sheet-collapsed) + 16px + var(--safe-bottom));
+        transition: bottom 0.25s ease;
+      }
+
+      .layout.sheet-open .map-btn {
+        bottom: calc(var(--sheet-expanded) + 16px + var(--safe-bottom));
+      }
+
+      .sidebar {
+        position: relative;
+        border-left: none;
+        border-top: 1px solid #1f2937;
+        border-radius: 18px 18px 0 0;
+        height: var(--sheet-collapsed);
+        transition: height 0.25s ease;
+        box-shadow: 0 -8px 32px rgba(0,0,0,0.35);
+        z-index: 1100;
+      }
+
+      .layout.sheet-open .sidebar {
+        height: var(--sheet-expanded);
+      }
+
+      .sheet-handle {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 10px 16px 6px;
+        cursor: pointer;
+        flex-shrink: 0;
+        touch-action: none;
+      }
+
+      .sheet-handle-bar {
+        width: 40px;
+        height: 4px;
+        background: #475569;
+        border-radius: 999px;
+        margin-bottom: 8px;
+      }
+
+      .sheet-summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        font-size: 13px;
+        font-weight: 600;
+        gap: 8px;
+      }
+
+      .sheet-summary .muted {
+        font-size: 12px;
+        font-weight: 400;
+      }
+
+      .tabs {
+        display: flex;
+        gap: 6px;
+        padding: 0 12px 10px;
+        flex-shrink: 0;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+
+      .tab-btn {
+        flex: 1;
+        min-width: 90px;
+        min-height: 44px;
+        border: 1px solid #334155;
+        background: #1f2937;
+        color: #cbd5e1;
+        border-radius: 10px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .tab-btn.active {
+        background: #334155;
+        color: #fff;
+        border-color: #64748b;
+      }
+
+      .desktop-only { display: none; }
+      .mobile-section { display: block; }
+
+      .panel-content .section {
+        padding-top: 4px;
+      }
+
+      .leaflet-control-zoom {
+        margin-bottom: calc(var(--sheet-collapsed) + 8px) !important;
+      }
+
+      .layout.sheet-open .leaflet-control-zoom {
+        margin-bottom: calc(var(--sheet-expanded) + 8px) !important;
+      }
+    }
+  </style>
+  <link rel="stylesheet" href="/css/design.css">
+</head>
+<body class="dashboard-page">
+  <header class="site-header"><a class="brand" href="/" aria-label="Trashbuddy home"><img src="/logo.png?v=2" alt="" width="36" height="36"><span>trashbuddy<span class="brand-dot">.</span></span></a><nav class="site-nav" aria-label="Main navigation"><a href="/" >Home</a><a href="/dashboard" aria-current="page">Live dashboard</a><a href="/signin" >Join the beta <span aria-hidden="true">↗</span></a></nav></header>
+  <div class="dashboard-heading"><div><span class="eyebrow">Your neighbourhood, in motion</span><h1>Live BBMP vehicle map Beta Edition<span class="heading-dot">.</span></h1></div><p>Follow the route. Be ready when it matters.</p></div>
+  <main class="layout" id="layout">
+    <div class="map-wrap">
+      <div id="map" aria-label="Live BBMP vehicle map"></div>
+
+      <div class="top-bar">
+        <div class="card">
+          <div class="title">BBMP vehicle activity</div>
+          <div class="subtitle">Real-time rider locations</div>
+        </div>
+        <div class="top-meta">
+          <div id="statusBadge" class="badge stopped">
+            <span class="dot"></span>
+            <span id="statusText">Stopped</span>
+          </div>
+          <div class="card ws-status" id="wsStatus">
+            <span class="ws-label">Connecting…</span>
+          </div>
+        </div>
+      </div>
+
+      <button class="map-btn" id="recenterBtn" title="Center on rider" aria-label="Center on rider">⌖</button>
+    </div>
+
+    <aside class="sidebar" id="sidebar" aria-label="Collection details"><div class="sidebar-heading desktop-only"><span class="eyebrow">Collection overview</span><h2>In your neighbourhood</h2></div>
+      <div class="sheet-handle" id="sheetHandle" role="button" tabindex="0" aria-expanded="false" aria-label="Toggle collection details">
+        <div class="sheet-handle-bar"></div>
+        <div class="sheet-summary">
+          <span id="sheetSummaryText">Rider details</span>
+          <span class="muted" id="sheetSummaryTime">—</span>
+        </div>
+      </div>
+
+      <div class="tabs" id="tabs">
+        <button class="tab-btn active" data-tab="rider">Rider</button>
+        <button class="tab-btn" data-tab="residents" data-admin-only>Residents</button>
+        <button class="tab-btn" data-tab="alerts" data-admin-only>Alerts</button>
+      </div>
+
+      <div class="panel-content">
+        <div class="tab-panel" data-panel="rider">
+          <div class="section">
+            <h2 class="desktop-only">Rider</h2>
+            <div class="info-grid" data-admin-only style="margin-bottom: 16px;">
+              <div class="info-row"><span>Allowed riders</span><span id="driverIds">—</span></div>
+              <div class="info-row"><span>Alert radius</span><span id="alertRadius">—</span></div>
+              <div class="info-row"><span>System alerts</span><span id="systemAlerts">—</span></div>
+            </div>
+            <h2 class="desktop-only" style="margin-top:12px;">Active Riders</h2>
+            <div id="ridersListPane">
+              <div class="empty">Loading...</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-panel hidden mobile-section" data-panel="residents" data-admin-only>
+          <div class="section">
+            <h2 class="desktop-only">Residents</h2>
+            <div id="residentsList"><div class="empty">Loading…</div></div>
+          </div>
+        </div>
+
+        <div class="tab-panel hidden mobile-section" data-panel="alerts" data-admin-only>
+          <div class="section">
+            <h2 class="desktop-only">Recent alerts</h2>
+            <div id="alertsList"><div class="empty">Waiting for proximity events…</div></div>
+          </div>
+        </div>
+
+        <div class="desktop-only" data-admin-only>
+          <div class="section">
+            <h2>Residents</h2>
+            <div id="residentsListDesktop"><div class="empty">Loading…</div></div>
+          </div>
+          <div class="section">
+            <h2>Recent alerts</h2>
+            <div id="alertsListDesktop"><div class="empty">Waiting for proximity events…</div></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    const BACKEND_URL = window.location.origin;
+    const MOBILE_BREAKPOINT = 900;
+    let map;
+    let riderMarkers = new Map();
+    let riderTrails = new Map();
+    let trailPoints = new Map();
+    let riderAnimationFrames = new Map();
+    let lastRiderUpdateMs = new Map();
+    let lastDriverPositions = new Map();
+    let allDriversState = new Map();
+    let residentLayers = [];
+    let proximityRadius = 30;
+    let socket;
+    let hasCentered = false;
+    let residentsCache = [];
+    let isTrackingEnabled = true;
+
+    const activeIcon = L.divIcon({
+      className: '',
+      html: '<div style="background:#fff;width:42px;height:42px;border-radius:50%;border:3px solid #22c55e;box-shadow:0 2px 12px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;"><img src="/resident/images/auto.webp" alt="" style="width:34px;height:34px;object-fit:contain;"></div>',
+      iconSize: [42, 42],
+      iconAnchor: [21, 21],
+    });
+
+    const stoppedIcon = L.divIcon({
+      className: '',
+      html: '<div style="background:#fff;width:42px;height:42px;border-radius:50%;border:3px solid #ef4444;box-shadow:0 2px 12px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;opacity:.78;"><img src="/resident/images/auto.webp" alt="" style="width:34px;height:34px;object-fit:contain;"></div>',
+      iconSize: [42, 42],
+      iconAnchor: [21, 21],
+    });
+
+    function isMobile() {
+      return window.innerWidth <= MOBILE_BREAKPOINT;
+    }
+
+    function invalidateMap() {
+      if (map) {
+        setTimeout(() => map.invalidateSize(), 50);
+        setTimeout(() => map.invalidateSize(), 300);
+      }
+    }
+
+    function initMap() {
+      map = L.map('map', {
+        zoomControl: false,
+        tap: true,
+      }).setView([12.930661, 77.606566], 16);
+
+      L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© OSM',
+        maxZoom: 19,
+      }).addTo(map);
+    }
+
+    function formatTime(iso) {
+      if (!iso) return '—';
+      return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function formatCoord(value) {
+      return value == null ? '—' : Number(value).toFixed(6);
+    }
+
+    function updateSheetSummary(drivers) {
+      if (!isTrackingEnabled) {
+        document.getElementById('sheetSummaryText').textContent = 'Outside Service Hours';
+        document.getElementById('sheetSummaryTime').textContent = '—';
+        return;
+      }
+      const activeCount = drivers.filter(d => d.status === 'active').length;
+      document.getElementById('sheetSummaryText').textContent = activeCount > 0 ? `🟢 ${activeCount} Rider(s) active` : '🔴 All riders stopped';
+      const latestUpdate = Math.max(...drivers.map(d => Date.parse(d.lastUpdate || d.timestamp || 0)), 0);
+      document.getElementById('sheetSummaryTime').textContent = latestUpdate ? formatTime(new Date(latestUpdate).toISOString()) : '—';
+    }
+
+    function updateStatusUI(drivers) {
+      if (!isTrackingEnabled) {
+        document.getElementById('statusBadge').className = 'badge stopped';
+        document.getElementById('statusText').textContent = 'Outside Service Hours';
+        document.getElementById('sheetSummaryText').textContent = 'Outside Service Hours';
+        document.getElementById('ridersListPane').innerHTML = '<div class="empty">Outside Service Hours</div>';
+        return;
+      }
+
+      const activeCount = drivers.filter(d => d.status === 'active').length;
+      document.getElementById('statusBadge').className = `badge ${activeCount > 0 ? 'active' : 'stopped'}`;
+      document.getElementById('statusText').textContent = activeCount > 0 ? `${activeCount} Active` : 'Stopped';
+      
+      updateSheetSummary(drivers);
+
+      const pane = document.getElementById('ridersListPane');
+      if (drivers.length === 0) {
+        pane.innerHTML = '<div class="empty">No riders</div>';
+        return;
+      }
+
+      pane.innerHTML = drivers.map(d => `
+        <div class="resident-item">
+          <div class="resident-header">
+            <div class="name">${d.driverId}</div>
+            <span class="chip ${d.status === 'active' ? 'on' : 'off'}">${d.status === 'active' ? 'Active' : 'Stopped'}</span>
+          </div>
+          <div class="muted">${formatCoord(d.latitude)}, ${formatCoord(d.longitude)}</div>
+          <div class="muted">Speed: ${d.speed != null ? d.speed + ' km/h' : '—'}</div>
+          <div class="muted">Updated: ${formatTime(d.lastUpdate || d.timestamp)}</div>
+        </div>
+      `).join('');
+    }
+
+    function centerOnRider(animate = true) {
+      if (lastDriverPositions.size === 0) return;
+      const positions = Array.from(lastDriverPositions.values());
+      const bounds = L.latLngBounds(positions);
+      map.fitBounds(bounds, { padding: [30, 30], animate, maxZoom: 16 });
+    }
+
+    function easeInOutCubic(t) {
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    }
+
+    function estimateMarkerDuration(driver) {
+      const updateMs = Date.parse(driver.lastUpdate || driver.timestamp || '');
+      const nowMs = Date.now();
+      const currentMs = Number.isFinite(updateMs) ? updateMs : nowMs;
+      const lastMs = lastRiderUpdateMs.get(driver.driverId) || 0;
+      const deltaMs = lastMs ? currentMs - lastMs : 1800;
+      lastRiderUpdateMs.set(driver.driverId, currentMs);
+      return Math.min(Math.max(deltaMs * 0.9, 700), 4500);
+    }
+
+    function animateRiderMarker(driverId, targetLatLng, durationMs) {
+      const riderMarker = riderMarkers.get(driverId);
+      if (!riderMarker) return;
+
+      if (riderAnimationFrames.has(driverId)) {
+        cancelAnimationFrame(riderAnimationFrames.get(driverId));
+      }
+
+      const start = riderMarker.getLatLng();
+      const end = L.latLng(targetLatLng);
+      const startedAt = performance.now();
+
+      const step = (now) => {
+        const progress = Math.min((now - startedAt) / durationMs, 1);
+        const eased = easeInOutCubic(progress);
+        const lat = start.lat + (end.lat - start.lat) * eased;
+        const lng = start.lng + (end.lng - start.lng) * eased;
+        riderMarker.setLatLng([lat, lng]);
+
+        if (progress < 1) {
+          riderAnimationFrames.set(driverId, requestAnimationFrame(step));
+        } else {
+          riderAnimationFrames.delete(driverId);
+          riderMarker.setLatLng(end);
+        }
+      };
+
+      riderAnimationFrames.set(driverId, requestAnimationFrame(step));
+    }
+
+    function updateRiderOnMap(driver) {
+      if (!isTrackingEnabled) {
+        // tracking is disabled, hide everything
+        riderMarkers.forEach(m => map.removeLayer(m));
+        riderTrails.forEach(t => map.removeLayer(t));
+        riderMarkers.clear();
+        riderTrails.clear();
+        trailPoints.clear();
+        return;
+      }
+
+      if (driver.latitude == null || driver.longitude == null) return;
+
+      const driverId = driver.driverId;
+      const latLng = [driver.latitude, driver.longitude];
+      lastDriverPositions.set(driverId, latLng);
+      
+      const icon = driver.status === 'active' ? activeIcon : stoppedIcon;
+      const animationDuration = estimateMarkerDuration(driver);
+
+      let riderMarker = riderMarkers.get(driverId);
+      if (!riderMarker) {
+        riderMarker = L.marker(latLng, { icon }).addTo(map);
+        riderMarkers.set(driverId, riderMarker);
+        const riderTrail = L.polyline([], { color: '#38bdf8', weight: 3, opacity: 0.7 }).addTo(map);
+        riderTrails.set(driverId, riderTrail);
+        trailPoints.set(driverId, []);
+      } else {
+        riderMarker.setIcon(icon);
+        animateRiderMarker(driverId, latLng, animationDuration);
+      }
+
+      riderMarker.bindPopup(`
+        <b>Rider: ${driverId}</b><br>
+        Status: ${driver.status}<br>
+        ${formatCoord(driver.latitude)}, ${formatCoord(driver.longitude)}<br>
+        Updated: ${formatTime(driver.lastUpdate || driver.timestamp)}
+      `);
+
+      if (driver.status === 'active') {
+        const tps = trailPoints.get(driverId);
+        tps.push(latLng);
+        if (tps.length > 100) tps.shift();
+        riderTrails.get(driverId).setLatLngs(tps);
+      }
+
+      if (!hasCentered && driver.status === 'active') {
+        map.setView(latLng, 16);
+        hasCentered = true;
+      } else if (driver.status === 'active' && !isMobile()) {
+        centerOnRider(true);
+      }
+    }
+
+    function renderResidentsList(container, residents) {
+      container.innerHTML = '';
+
+      if (!residents.length) {
+        container.innerHTML = '<div class="empty">No residents configured</div>';
+        return;
+      }
+
+      residents.forEach((resident, index) => {
+        const item = document.createElement('div');
+        item.className = 'resident-item';
+        item.dataset.residentId = resident.id;
+
+        if (index === 0) {
+          const enabled = resident.communicationsEnabled !== false;
+          item.classList.toggle('disabled', !enabled);
+          item.innerHTML = `
+            <div class="resident-header">
+              <div class="name">${resident.name}</div>
+              <span class="chip ${enabled ? 'on' : 'off'}">${enabled ? 'Alerts ON' : 'Alerts OFF'}</span>
+            </div>
+            <div class="muted">${resident.address || ''}</div>
+            <div class="muted">${formatCoord(resident.latitude)}, ${formatCoord(resident.longitude)}</div>
+            <div class="muted">Preference: ${resident.notificationPreference}</div>
+          `;
+        } else {
+          item.classList.add('restricted');
+          item.innerHTML = `
+            <div class="muted" style="font-style: italic; text-align: center; padding: 8px 0;">
+              Can be viewed by admin only
+            </div>
+          `;
+        }
+
+        container.appendChild(item);
+      });
+    }
+
+    function renderResidents(residents) {
+      residentsCache = residents;
+      residentLayers.forEach((layer) => map.removeLayer(layer));
+      residentLayers = [];
+
+      residents.forEach((resident, index) => {
+        const enabled = resident.communicationsEnabled !== false;
+        const isPublic = index === 0;
+        const circle = L.circle([resident.latitude, resident.longitude], {
+          color: isPublic ? (enabled ? '#a78bfa' : '#64748b') : '#64748b',
+          fillColor: isPublic ? (enabled ? '#8b5cf6' : '#475569') : '#475569',
+          fillOpacity: isPublic ? (enabled ? 0.12 : 0.06) : 0.04,
+          radius: proximityRadius,
+          dashArray: isPublic ? (enabled ? null : '6 6') : '6 6',
+        }).addTo(map);
+
+        const popupContent = isPublic
+          ? `<b>${resident.name}</b><br>
+             ${resident.address || ''}<br>
+             Preference: ${resident.notificationPreference}<br>
+             Alerts: <b>${enabled ? 'ON' : 'OFF'}</b>`
+          : '<i>Can be viewed by admin only</i>';
+
+        const marker = L.marker([resident.latitude, resident.longitude])
+          .addTo(map)
+          .bindPopup(popupContent);
+
+        residentLayers.push(circle, marker);
+      });
+
+      renderResidentsList(document.getElementById('residentsList'), residents);
+      renderResidentsList(document.getElementById('residentsListDesktop'), residents);
+    }
+
+    function addAlertToList(container, alert) {
+      const empty = container.querySelector('.empty');
+      if (empty) empty.remove();
+
+      const item = document.createElement('div');
+      item.className = `alert-item ${alert.notified ? 'success' : 'skip'}`;
+      item.innerHTML = `
+        <div class="title">${alert.notified ? '✅' : '⏭️'} ${alert.residentName}</div>
+        <div class="muted">Distance: ${alert.distance}m · Driver: ${alert.driverId}</div>
+        <div class="muted">${alert.notified ? 'Notification sent' : `Skipped: ${alert.skippedReason || 'unknown'}`}</div>
+        <div class="muted">${formatTime(alert.timestamp)}</div>
+      `;
+      container.insertBefore(item, container.firstChild);
+
+      while (container.children.length > 12) {
+        container.removeChild(container.lastChild);
+      }
+    }
+
+    function addAlert(alert) {
+      addAlertToList(document.getElementById('alertsList'), alert);
+      addAlertToList(document.getElementById('alertsListDesktop'), alert);
+    }
+
+    function setSheetOpen(open) {
+      document.getElementById('layout').classList.toggle('sheet-open', open);
+      document.getElementById('sheetHandle').setAttribute('aria-expanded', String(open));
+      invalidateMap();
+    }
+
+    function switchTab(tabName) {
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.tab === tabName);
+      });
+      document.querySelectorAll('.tab-panel').forEach((panel) => {
+        if (!isMobile()) return;
+        panel.classList.toggle('hidden', panel.dataset.panel !== tabName);
+      });
+      if (isMobile()) setSheetOpen(true);
+    }
+
+    function setupMobileUI() {
+      const layout = document.getElementById('layout');
+      const handle = document.getElementById('sheetHandle');
+
+      handle.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handle.click(); } });
+
+      handle.addEventListener('click', () => {
+        if (!isMobile()) return;
+        setSheetOpen(!layout.classList.contains('sheet-open'));
+      });
+
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          switchTab(btn.dataset.tab);
+        });
+      });
+
+      document.getElementById('recenterBtn').addEventListener('click', () => {
+        centerOnRider(true);
+      });
+
+      let resizeTimer;
+      window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          if (!isMobile()) {
+            layout.classList.remove('sheet-open');
+            document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('hidden'));
+          } else {
+            switchTab(document.querySelector('.tab-btn.active')?.dataset.tab || 'rider');
+          }
+          invalidateMap();
+        }, 150);
+      });
+
+      window.addEventListener('orientationchange', invalidateMap);
+    }
+
+    function setAdminMode(enabled) {
+      document.querySelectorAll('[data-admin-only]').forEach(element => { element.hidden = !enabled; });
+      document.getElementById('tabs').hidden = !enabled;
+      document.getElementById('sidebar').setAttribute('aria-label', enabled ? 'Collection and admin details' : 'Live rider details');
+    }
+
+    async function loadInitialData() {
+      const token=localStorage.getItem('wt_admin_token');
+      if(!token){setAdminMode(false);return false;}
+      const headers={Authorization:`Bearer ${token}`};
+      let overviewRes,statusRes;
+      try {
+        [overviewRes,statusRes]=await Promise.all([fetch(`${BACKEND_URL}/api/admin/overview?limit=200`,{headers}),fetch(`${BACKEND_URL}/api/admin/tracking`,{headers})]);
+      } catch (_) {
+        setAdminMode(false);
+        return false;
+      }
+      if(overviewRes.status===401||statusRes.status===401){localStorage.removeItem('wt_admin_token');setAdminMode(false);return false;}
+      if(!overviewRes.ok||!statusRes.ok){setAdminMode(false);return false;}
+      const overview=await overviewRes.json();
+      const health={...overview.settings,driverIds:overview.riders,proximityThresholdMeters:overview.settings.proximityThreshold};
+      const residentsData={data:overview.residents};
+      const statusData=await statusRes.json();
+
+      setAdminMode(true);
+
+      isTrackingEnabled = health.isTrackingEnabled !== false;
+
+      proximityRadius = health.proximityThresholdMeters || 30;
+      document.getElementById('alertRadius').textContent = `${proximityRadius} m`;
+      document.getElementById('systemAlerts').textContent =
+        health.communicationsComputingEnabled === false ? 'OFF (admin)' : 'ON';
+
+      const driverIds = health.driverIds || [];
+      document.getElementById('driverIds').textContent = driverIds.length ? driverIds.join(', ') : '—';
+
+      const escapeText=value=>{const e=document.createElement('span');e.textContent=String(value??'');return e.innerHTML;};
+      const residents = (residentsData.data || residentsData).map(r=>({...r,name:escapeText(r.name),address:escapeText(r.address)}));
+      renderResidents(residents);
+
+      if (Array.isArray(statusData.driver)) {
+        statusData.driver.forEach(d => allDriversState.set(d.driverId, d));
+      } else if (statusData.driver) {
+        allDriversState.set(statusData.driver.driverId, statusData.driver);
+      }
+
+      if (statusData.isTrackingEnabled !== undefined) {
+        isTrackingEnabled = statusData.isTrackingEnabled;
+      }
+
+      updateStatusUI(Array.from(allDriversState.values()));
+      allDriversState.forEach(d => updateRiderOnMap(d));
+      return true;
+    }
+
+    function handleDriverUpdate(driver) {
+      allDriversState.set(driver.driverId, driver);
+      updateStatusUI(Array.from(allDriversState.values()));
+      updateRiderOnMap(driver);
+    }
+
+    function initWebSocket(isAdmin) {
+      socket = isAdmin
+        ? io(BACKEND_URL,{auth:{token:localStorage.getItem('wt_admin_token')}})
+        : io(`${BACKEND_URL}/public-live`);
+
+      socket.on('connect', () => {
+        const el = document.getElementById('wsStatus');
+        el.innerHTML = '<span class="ws-label">Live · connected</span>';
+        el.classList.add('online');
+      });
+
+      socket.on('disconnect', () => {
+        const el = document.getElementById('wsStatus');
+        el.innerHTML = '<span class="ws-label">Disconnected</span>';
+        el.classList.remove('online');
+      });
+
+      socket.on('driverState', data => {
+        if (!Array.isArray(data)) { handleDriverUpdate(data); return; }
+        allDriversState.clear();
+        riderAnimationFrames.forEach(frame=>cancelAnimationFrame(frame));riderAnimationFrames.clear();
+        riderMarkers.forEach(marker=>map.removeLayer(marker));riderMarkers.clear();
+        riderTrails.forEach(trail=>map.removeLayer(trail));riderTrails.clear();trailPoints.clear();
+        data.forEach(handleDriverUpdate);
+        updateStatusUI(Array.from(allDriversState.values()));
+      });
+
+      socket.on('trackingSettings',settings=>{
+        isTrackingEnabled=settings.isTrackingEnabled!==false;
+        if(!isTrackingEnabled){
+          allDriversState.clear();
+          riderAnimationFrames.forEach(frame=>cancelAnimationFrame(frame));riderAnimationFrames.clear();
+          riderMarkers.forEach(marker=>map.removeLayer(marker));riderMarkers.clear();
+          riderTrails.forEach(trail=>map.removeLayer(trail));riderTrails.clear();trailPoints.clear();lastDriverPositions.clear();
+        }
+        updateStatusUI(Array.from(allDriversState.values()));
+      });
+      socket.on('locationUpdate', (driver) => {
+        handleDriverUpdate({ ...driver, status: 'active' });
+      });
+
+      socket.on('driverOffline', (driver) => {
+        handleDriverUpdate({ ...driver, status: 'stopped' });
+      });
+
+      if(isAdmin)socket.on('proximityAlert', alert => { const el=document.createElement('span');el.textContent=alert.residentName||'';addAlert({...alert,residentName:el.innerHTML}); });
+    }
+
+    async function init() {
+      initMap();
+      setupMobileUI();
+      if (isMobile()) switchTab('rider');
+      setAdminMode(false);
+      const isAdmin=await loadInitialData();
+      initWebSocket(isAdmin);
+      invalidateMap();
+    }
+
+    window.addEventListener('load', () => {
+      if (window.TrashBuddyAnalytics) {
+        window.TrashBuddyAnalytics.logEvent('dashboard_page_view');
+      }
+      init().catch(() => {
+        document.getElementById('wsStatus').innerHTML = '<span class="ws-label">Unable to connect · reload to retry</span>';
+        document.getElementById('ridersListPane').innerHTML = '<div class="empty">Collection data is unavailable. Please reload to try again.</div>';
+      });
+    });
+  </script>
+</body>
+</html>

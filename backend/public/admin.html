@@ -1,0 +1,1494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Trash Buddy Beta Admin</title>
+  <link rel="icon" href="/logo.png?v=2" type="image/png">
+  <script src="/js/analytics.js" defer></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #0f172a; color: #e2e8f0; min-height: 100vh;
+    }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 16px; }
+    h1 { font-size: 22px; margin-bottom: 4px; }
+    .sub { color: #94a3b8; font-size: 13px; margin-bottom: 20px; }
+    .card {
+      background: #111827; border: 1px solid #1f2937; border-radius: 14px;
+      padding: 16px; margin-bottom: 16px;
+    }
+    .card h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; margin-bottom: 12px; }
+    label { display: block; font-size: 12px; color: #94a3b8; margin: 10px 0 4px; }
+    input, select, textarea {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #334155;
+      background: #1f2937; color: #e2e8f0; font-size: 14px;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    @media (max-width: 700px) { .row { grid-template-columns: 1fr; } }
+    .btn {
+      border: none; border-radius: 10px; padding: 10px 14px; font-weight: 600;
+      cursor: pointer; font-size: 13px; min-height: 42px;
+    }
+    .btn-primary { background: #2563eb; color: #fff; }
+    .btn-danger { background: #dc2626; color: #fff; }
+    .btn-secondary { background: #334155; color: #e2e8f0; }
+    .btn-success { background: #16a34a; color: #fff; }
+    .btn-warning { background: #d97706; color: #fff; }
+    .btn-sm { padding: 6px 10px; min-height: 34px; font-size: 12px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .login-box { max-width: 380px; margin: 12vh auto 0; }
+    .hidden { display: none !important; }
+    .item {
+      background: #1f2937; border-radius: 12px; padding: 12px; margin-bottom: 10px;
+    }
+    .item-head { display: flex; justify-content: space-between; gap: 8px; align-items: start; }
+    .item-title { font-weight: 700; }
+    .muted { color: #94a3b8; font-size: 12px; margin-top: 4px; }
+    .token-details { margin-top: 7px; color: #94a3b8; font-size: 12px; }
+    .token-details summary { cursor: pointer; width: fit-content; }
+    .token-values { display: grid; gap: 7px; margin-top: 8px; }
+    .token-value { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: start; }
+    .token-value code { display: block; min-width: 0; color: #cbd5e1; overflow-wrap: anywhere; white-space: normal; font-size: 11px; }
+    .chip { font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 999px; text-transform: uppercase; }
+    .chip.on { background: rgba(34,197,94,.15); color: #4ade80; }
+    .chip.off { background: rgba(239,68,68,.15); color: #f87171; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+    .topbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; }
+    .modal {
+      position: fixed; inset: 0; background: rgba(0,0,0,.65); z-index: 2000;
+      display: flex; align-items: center; justify-content: center; padding: 12px;
+    }
+    .modal-inner {
+      background: #111827; border: 1px solid #334155; border-radius: 14px;
+      width: min(900px, 100%); max-height: 92vh; overflow: auto; padding: 14px;
+    }
+    #pinMap { height: 320px; border-radius: 10px; margin: 10px 0; }
+    .toast {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      background: #1e293b; border: 1px solid #475569; padding: 10px 16px;
+      border-radius: 10px; z-index: 3000; font-size: 13px;
+    }
+    .rider-pill {
+      display: grid; grid-template-columns: minmax(220px,1fr) auto; gap: 8px 14px;
+      align-items: center; background: #1f2937; border: 1px solid #334155;
+      border-radius: 14px; padding: 12px; margin: 8px 0;
+    }
+    .rider-main { min-width: 0; display: grid; gap: 4px; }
+    .rider-presence { color: #aab7c7; font-size: 12px; }
+    .rider-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: end; }
+    .rider-events { grid-column: 1 / -1; border-top: 1px solid #334155; padding-top: 8px; color: #cbd5e1; font-size: 12px; }
+    .rider-event-row { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid #253143; }
+    .rider-devices { grid-column: 1 / -1; border-top: 1px solid #334155; padding-top: 9px; }
+    .rider-devices > summary { cursor: pointer; color: #d8e4dc; font-size: 12px; font-weight: 700; }
+    .rider-devices-list { display: grid; gap: 8px; margin-top: 9px; }
+    .rider-device { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; padding: 12px; border-radius: 10px; background: #111827; border: 1px solid #334155; }
+    .rider-device-info { min-width: 0; display: grid; gap: 4px; font-size: 12px; color: #b9c5d2; }
+    .rider-device-info strong { color: #f1f5f9; }
+    .rider-device-info code { overflow-wrap: anywhere; color: #93c5fd; }
+    .rider-device-info small { color: #8795a6; }
+    .rider-device-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .resident-devices-modal .modal-inner { width: min(760px, 100%); }
+    .resident-device-card { min-width: 0; padding: 13px; border: 1px solid #dfe5df; border-radius: 12px; background: #f8faf8; }
+    .resident-device-card + .resident-device-card { margin-top: 10px; }
+    .resident-device-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; color: #334238; font-size: 13px; font-weight: 700; }
+    .resident-device-card code { display: block; padding: 10px; border-radius: 8px; background: #17231b; color: #e5f0e7; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; user-select: all; }
+    .rider-activity-modal .modal-inner { width: min(620px, 100%); padding: 20px; }
+    .rider-activity-list { display: grid; gap: 10px; max-height: min(62vh, 560px); overflow: auto; margin-top: 14px; }
+    .rider-activity-item { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 12px; padding: 12px; border: 1px solid #334155; border-radius: 12px; background: #1f2937; }
+    .rider-activity-dot { width: 9px; height: 9px; margin-top: 5px; border-radius: 50%; background: #36a66a; box-shadow: 0 0 0 4px #36a66a22; }
+    .rider-activity-title { color: #f1f5f9; font-weight: 700; text-transform: capitalize; }
+    .rider-activity-time { display: block; margin-top: 4px; color: #aab7c7; font-size: 12px; }
+    .rider-activity-empty { padding: 26px 12px; color: #aab7c7; text-align: center; }
+    @media (max-width: 650px) { .rider-pill { grid-template-columns: 1fr; } .rider-actions { justify-content: start; } }
+    }
+    .logs-modal .modal-inner { width: min(1080px, 100%); }
+    .logs-toolbar {
+      display: grid; grid-template-columns: 160px 1fr auto auto; gap: 8px; align-items: end;
+      margin: 12px 0;
+    }
+    .logs-list {
+      background: #020617; border: 1px solid #1f2937; border-radius: 10px;
+      height: min(62vh, 620px); overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px; line-height: 1.45;
+    }
+    .log-row {
+      display: grid; grid-template-columns: 82px 54px 1fr; gap: 10px;
+      padding: 8px 10px; border-bottom: 1px solid #111827; white-space: pre-wrap;
+    }
+    .log-row:last-child { border-bottom: none; }
+    .log-level { font-weight: 800; text-transform: uppercase; }
+    .log-level.error { color: #f87171; }
+    .log-level.warn { color: #fbbf24; }
+    .log-level.info { color: #38bdf8; }
+    .log-level.debug { color: #a78bfa; }
+    .log-message { color: #cbd5e1; word-break: break-word; }
+    .logs-meta { display: flex; gap: 12px; flex-wrap: wrap; color: #94a3b8; font-size: 12px; }
+    .admin-page-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 22px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color); }
+    .admin-page .admin-page-tabs button.btn-secondary[aria-current="page"] { background: #173f2d; border-color: #173f2d; color: #fff; }
+    .admin-error { margin: 12px 0; padding: 12px 14px; border: 1px solid #e7c7c1; border-radius: 10px; background: #fff3f0; color: #8e342e; }
+    .resident-toolbar { display: flex; align-items: end; gap: 12px; margin: 12px 0; }
+    .resident-toolbar > div { width: min(100%, 420px); }
+    .resident-table-wrap { overflow-x: auto; border: 1px solid #dfe4dd; border-radius: 12px; margin-top: 12px; }
+    .resident-table { width: 100%; min-width: 850px; border-collapse: collapse; text-align: left; }
+    .resident-table th { padding: 12px 14px; color: #657168; background: #f6f7f4; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+    .resident-table td { padding: 15px 14px; vertical-align: top; border-top: 1px solid #e7ebe5; color: #344238; }
+    .resident-table tbody tr:hover { background: #fbfcfa; }
+    .resident-name { font-weight: 700; color: #1c2821; }
+    .resident-phone { display: inline-block; margin-top: 4px; color: #526b5e; font-size: 12px; text-decoration: none; }
+    .resident-phone:hover { text-decoration: underline; }
+    .resident-cell-meta { display: block; margin-top: 5px; color: #718075; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+    .resident-alerts { display: flex; flex-wrap: wrap; gap: 5px; max-width: 280px; }
+    .resident-alerts .chip { white-space: nowrap; }
+    .resident-alerts details { flex-basis: 100%; }
+    .resident-actions { display: flex; align-items: flex-start; gap: 6px; white-space: nowrap; }
+    .resident-actions > .btn { min-height: 32px; padding: 6px 10px; }
+    .resident-action-menu { position: relative; }
+    .resident-action-menu > summary { list-style: none; display: inline-flex; align-items: center; min-height: 32px; padding: 6px 10px; border: 1px solid #dce2db; border-radius: 8px; background: #f6f7f4; color: #344238; cursor: pointer; font-size: 12px; font-weight: 650; }
+    .resident-action-menu > summary::-webkit-details-marker { display: none; }
+    .resident-action-menu[open] > summary { background: #ecefea; }
+    .resident-action-popover { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; display: grid; gap: 4px; min-width: 150px; padding: 7px; border: 1px solid #dce2db; border-radius: 10px; background: #fff; box-shadow: 0 12px 30px #1c28211c; }
+    .resident-action-popover .btn { width: 100%; justify-content: flex-start; }
+    .resident-empty { padding: 28px 16px; color: #68736b; text-align: center; }
+    @media (max-width: 760px) {
+      .logs-toolbar { grid-template-columns: 1fr; }
+      .log-row { grid-template-columns: 1fr; gap: 3px; }
+    }
+  </style>
+  <link rel="stylesheet" href="/css/design.css">
+  <style>
+    .admin-page .riders-card #ridersList .rider-pill { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:10px 14px; overflow:visible; }
+    .admin-page .riders-card #ridersList .rider-main { min-width:0; }
+    .admin-page .riders-card #ridersList .rider-actions { min-width:0; justify-content:flex-end; }
+    .admin-page .riders-card #ridersList .rider-devices { display:block; grid-column:1 / -1; min-width:0; width:100%; color:#35443a; }
+    .admin-page .riders-card #ridersList .rider-devices > summary { color:#31583f; padding:8px 0; }
+    .admin-page .riders-card #ridersList .rider-device { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; width:100%; }
+    .admin-page .riders-card #ridersList .rider-device-info { min-width:0; }
+    .admin-page .riders-card #ridersList .rider-device-info code { white-space:normal; overflow-wrap:anywhere; word-break:break-word; }
+    .admin-page .riders-card #ridersList .rider-device-actions { justify-content:flex-start; }
+    .admin-page .riders-card #ridersList .rider-device { background:#fff; border:1px solid #e0e7e1; box-shadow:0 2px 8px rgba(26,54,36,.04); }
+    .admin-page .riders-card #ridersList .rider-device-info { color:#68766c; }
+    .admin-page .riders-card #ridersList .rider-device-info strong { color:#26342a; }
+    .admin-page .riders-card #ridersList .rider-device-info code { padding:10px 12px; border:1px solid #e5ebe5; border-radius:8px; background:#f6f8f5; color:#35483a; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px; line-height:1.55; }
+    .admin-page .riders-card #ridersList .rider-device-info small { color:#748177; }
+    .admin-page .resident-devices-modal .resident-device-card { background:#f8faf8; }
+    .admin-page .resident-devices-modal .resident-device-card code { white-space:normal; overflow-wrap:anywhere; word-break:break-word; }
+    @media (max-width:650px) {
+      .admin-page .riders-card #ridersList .rider-pill { grid-template-columns:minmax(0,1fr); }
+      .admin-page .riders-card #ridersList .rider-actions { justify-content:flex-start; }
+    }
+  </style>
+</head>
+<body class="admin-page"><header class="site-header"><a class="brand" href="/" aria-label="Trashbuddy home"><img src="/logo.png?v=2" alt="" width="36" height="36"><span>trashbuddy<span class="brand-dot">.</span></span></a><nav class="site-nav" aria-label="Main navigation"><a href="/" >Home</a><a href="/dashboard" >Live dashboard</a><a href="/signin" >Join the beta <span aria-hidden="true">↗</span></a></nav></header><div class="workspace-banner"><span>TRASHBUDDY / OPERATIONS</span><a href="/dashboard">Open live map ↗</a></div>
+  <div id="loginView" class="wrap login-box">
+    <div class="card">
+      <div class="login-emblem" aria-hidden="true">⌘</div><span class="eyebrow">The operations workspace</span><h1>Welcome back.</h1>
+      <p class="sub">Sign in to manage your community’s collections.</p>
+      <label for="loginUser">Username</label>
+      <input id="loginUser" value="admin" autocomplete="username">
+      <label for="loginPass">Password</label>
+      <input id="loginPass" type="password" value="" autocomplete="current-password">
+      <div class="actions">
+        <button class="btn btn-primary" id="loginBtn" style="flex:1">Sign in</button>
+      </div>
+      <p class="muted" id="loginError" role="alert" style="color:#f87171;margin-top:10px"></p>
+    </div>
+  </div>
+
+  <div id="adminView" class="wrap hidden">
+    <div id="adminLoading" class="admin-loading hidden" role="status" aria-live="polite" aria-busy="true">
+      <div class="admin-loading-card"><span class="spinner" aria-hidden="true"></span><span id="adminLoadingText">Loading your dashboard…</span><button id="adminLoadingRetry" class="btn btn-primary hidden" type="button">Try again</button></div>
+    </div>
+    <div class="topbar">
+      <div>
+        <span class="eyebrow">Your operations, at a glance</span><h1>Community dashboard<span class="heading-dot">.</span></h1>
+        <p class="sub">Manage riders, residents, alerts & settings</p>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-secondary" id="showLogsBtn">View logs</button>
+        <button class="btn btn-secondary" id="logoutBtn">Logout</button>
+      </div>
+    </div>
+
+    <nav class="admin-page-tabs" id="adminPageTabs" aria-label="Admin pages">
+      <button class="btn btn-secondary" type="button" data-admin-page="overview" aria-current="page">Overview</button>
+      <button class="btn btn-secondary" type="button" data-admin-page="residents">Residents</button>
+      <button class="btn btn-secondary" type="button" data-admin-page="ai-operations">AI operations</button>
+      <button class="btn btn-secondary" type="button" data-admin-page="ai-test">AI test</button>
+      <button class="btn btn-secondary hidden" type="button" id="otpPageTab" data-admin-page="otp">OTP requests</button>
+    </nav>
+
+    <section id="overviewPage">
+    <div class="overview-stats" aria-label="Community overview"><div><span>Registered riders</span><strong id="riderCount">—</strong><small>Your collection team</small></div><div><span>Community residents</span><strong id="residentCount">—</strong><small>Connected to your service</small></div><div><span>Tracking service</span><strong id="trackingState">—</strong><small id="trackingDetail">Current service setting</small></div></div>
+    <div class="admin-grid">
+    <section class="card settings-card">
+      <span class="eyebrow">01 / Configuration</span><h2>Collection settings</h2><p class="card-description">Set how your collection service runs.</p>
+      <div class="row">
+        <div>
+          <label for="proximityThreshold">Proximity threshold (meters)</label>
+          <input id="proximityThreshold" type="number" min="1" max="5000" step="1">
+        </div>
+        <div class="switch-row" style="margin-top:28px">
+          <label for="communicationsComputing">Compute & send enabled alerts</label>
+          <input id="communicationsComputing" type="checkbox" style="width:auto;transform:scale(1.3)">
+        </div>
+        <div class="switch-row" style="margin-top:28px">
+          <label for="isTrackingEnabled">Enable Rider Tracking</label>
+          <input id="isTrackingEnabled" type="checkbox" style="width:auto;transform:scale(1.3)">
+        </div>
+      </div>
+      <p class="muted">This is the global alert-service switch. When off, proximity alerts and automated calls are paused. Resident call preferences still apply when it is on.</p>
+      <div class="actions">
+        <button class="btn btn-primary" id="saveSettingsBtn">Save settings</button>
+      </div>
+    </section>
+
+    <section class="card riders-card">
+      <span class="eyebrow">02 / Your team</span><h2>Collection riders</h2><p class="card-description">Manage the riders serving your neighbourhood.</p>
+      <div id="ridersList"></div>
+      <div class="row" style="margin-top:10px">
+        <input id="newRiderId" aria-label="New rider ID" placeholder="New rider ID e.g. rider-tb-sg-X2">
+        <input id="newRiderName" aria-label="Rider name" placeholder="Rider name"><input id="newRiderPhone" aria-label="Rider phone" placeholder="Phone (+91…)"><input id="newRiderVehicle" aria-label="Vehicle number" placeholder="Vehicle number"><button class="btn btn-success" id="addRiderBtn">Add rider</button>
+      </div>
+    </section>
+
+    </div>
+    </section>
+
+    <section id="residentsPage" class="hidden">
+      <section class="card residents-card">
+        <div class="topbar"><div><span class="eyebrow">Your community</span><h2>Residents</h2><p class="card-description">Search and manage resident profiles, alert preferences, and registered devices.</p></div><button class="btn btn-primary" id="addResidentBtn">+ Add resident</button></div>
+        <div class="resident-toolbar"><div><label for="residentSearch">Search residents</label><input id="residentSearch" type="search" placeholder="Search by name"></div><span id="residentPage" class="muted">Page 1</span></div>
+        <div id="residentsLoading" class="muted hidden" role="status">Loading residents…</div>
+        <div id="residentsError" class="admin-error hidden" role="alert"></div>
+        <button id="retryResidents" class="btn btn-secondary hidden" type="button">Retry</button>
+        <div id="residentsList"></div>
+        <div class="actions"><button id="previousResidents" class="btn btn-secondary">Previous</button><button id="nextResidents" class="btn btn-secondary">Next</button></div>
+      </section>
+    </section>
+
+    <section id="otpPage" class="hidden">
+      <section class="card" id="mockOtpCard">
+        <div class="topbar"><div><span class="eyebrow">Manual verification</span><h2>Pending OTP requests</h2><p class="card-description">Share these codes with users. Codes expire after three minutes.</p></div><button class="btn btn-secondary" id="refreshOtpRequests">Refresh</button></div>
+        <div id="otpRequestsList"><p class="muted">No pending requests.</p></div>
+      </section>
+    </section>
+    <section id="aiOperationsPage" class="hidden">
+      <div class="admin-grid">
+        <section class="card"><span class="eyebrow">Pilot setup</span><h2>Resident assignments</h2><p class="card-description">Residents auto-assign to a matching rider zone when they save a location. Assignments made here act as manual overrides.</p>
+          <div class="row"><select id="aiResidentSelect" aria-label="Resident"></select><select id="aiRiderSelect" aria-label="Assigned rider"></select><button class="btn btn-primary" id="saveAiAssignment">Assign rider</button><button class="btn btn-secondary" id="syncAiAssignments" type="button">Sync by location</button></div>
+          <div id="aiAssignmentsList" class="muted" style="margin-top:12px">Loading assignments…</div>
+        </section>
+        <section class="card"><span class="eyebrow">Pilot routes</span><h2>Rider streets</h2><p class="card-description">Riders can confirm collection only for streets assigned here.</p>
+          <div class="row"><select id="aiStreetRiderSelect" aria-label="Rider for street"></select><input id="aiStreetName" placeholder="Street or cross name"><input id="aiStreetLocality" placeholder="Locality (optional)"><button class="btn btn-primary" id="addAiStreet">Add street</button></div>
+          <div id="aiStreetsList" class="muted" style="margin-top:12px">Choose a rider to view streets.</div>
+        </section>
+      </div>
+      <section class="card" style="margin-top:16px"><span class="eyebrow">Geo auto-assignment</span><h2>Rider coverage zones</h2><p class="card-description">Define each rider’s area by center point + radius or by min/max lat/lng bounds. Residents whose coordinates fall inside auto-assign unless manually overridden.</p>
+        <div class="row">
+          <select id="aiZoneRiderSelect" aria-label="Rider for zone"></select>
+          <input id="aiZoneLabel" placeholder="Area label e.g. SG Palya">
+          <select id="aiZoneType" aria-label="Zone shape"><option value="radius">Center + radius</option><option value="box">Lat/Lng bounding box</option></select>
+        </div>
+        <div class="row" id="aiZoneRadiusFields" style="margin-top:8px">
+          <input id="aiZoneCenterLat" type="number" step="any" placeholder="Center latitude (e.g. 12.9345)">
+          <input id="aiZoneCenterLng" type="number" step="any" placeholder="Center longitude (e.g. 77.6062)">
+          <input id="aiZoneRadiusMeters" type="number" min="1" max="50000" step="10" value="1000" placeholder="Radius in meters">
+        </div>
+        <div class="row hidden" id="aiZoneBoxFields" style="margin-top:8px">
+          <input id="aiZoneMinLat" type="number" step="any" placeholder="Min latitude">
+          <input id="aiZoneMaxLat" type="number" step="any" placeholder="Max latitude">
+          <input id="aiZoneMinLng" type="number" step="any" placeholder="Min longitude">
+          <input id="aiZoneMaxLng" type="number" step="any" placeholder="Max longitude">
+        </div>
+        <div class="actions" style="margin-top:8px"><button class="btn btn-primary" id="addAiZone" type="button">Add coverage zone</button></div>
+        <div id="aiZonesList" class="muted" style="margin-top:12px">Choose a rider to view coverage zones.</div>
+      </section>
+      <section class="card" style="margin-top:16px"><span class="eyebrow">Service desk</span><h2>Resident requests</h2><p class="card-description">Review missed collections and service issues sent through TrashBuddy.</p><div id="aiRequestsList" class="muted">Loading requests…</div></section>
+    </section>
+    <section id="aiTestPage" class="hidden">
+      <section class="card">
+        <span class="eyebrow">Gemini integration check</span><h2>Test the TrashBuddy assistant</h2>
+        <p class="card-description">Ask platform analytics as Admin, or test as a selected resident or rider. Resident/rider write actions run in dry-run preview mode.</p>
+        <div class="row"><select id="aiTestRole" aria-label="Test account type"><option value="admin">Admin analytics</option><option value="resident">Resident</option><option value="rider">Rider</option></select><select id="aiTestTarget" aria-label="Test account"></select></div>
+        <label for="aiTestPrompt">Prompt</label><textarea id="aiTestPrompt" rows="3" maxlength="1000" placeholder="For example: How many residents and riders are active right now?"></textarea>
+        <div class="actions"><button class="btn btn-primary" type="button" id="runAiTest">Run test</button></div>
+        <div id="aiTestStatus" class="muted" role="status" aria-live="polite"></div>
+        <div id="aiTestResult" class="hidden" style="margin-top:16px"><h3>Assistant response</h3><p id="aiTestAnswer"></p><h3>Tool calls</h3><div id="aiTestTools"></div></div>
+      </section>
+      <section class="card" style="margin-top:16px">
+        <span class="eyebrow">Gemini Live · native audio</span><h2>Live voice test</h2>
+        <p class="card-description">Use a headset if possible. Try Kannada, Hindi, English, code-switching, and background street noise. The selected account’s real data is used. Any report or collection update is saved only after TrashBuddy reads it back and you clearly say yes.</p>
+        <div class="actions"><button class="btn btn-primary" type="button" id="startAiLive">Start voice test</button><button class="btn btn-secondary" type="button" id="stopAiLive" disabled>Stop</button><span class="chip" id="aiLiveState">Not connected</span></div>
+        <p id="aiLiveStatus" class="muted" role="status" aria-live="polite">Microphone permission is requested when you start.</p>
+        <p><strong id="aiLiveLatency">First-audio latency: —</strong></p>
+        <div id="aiLiveTranscript" class="item" style="min-height:88px;white-space:pre-wrap" aria-live="polite">Transcript and assistant replies will appear here.</div>
+        <details style="margin-top:12px"><summary>Live tool activity</summary><div id="aiLiveTools" style="margin-top:8px"></div></details>
+      </section>
+    </section>
+  </div>
+
+  <div id="logsModal" class="modal logs-modal hidden">
+    <div class="modal-inner">
+      <div class="topbar" style="margin-bottom:8px">
+        <div>
+          <h2>Application logs</h2>
+          <p class="muted">In-memory logs retained for 48 hours while this Render instance is running.</p>
+        </div>
+        <button class="btn btn-secondary" id="closeLogsBtn">Close</button>
+      </div>
+      <div class="logs-toolbar">
+        <div>
+          <label for="logLevel">Level</label>
+          <select id="logLevel">
+            <option value="">All levels</option>
+            <option value="info">Info</option>
+            <option value="warn">Warn</option>
+            <option value="error">Error</option>
+            <option value="debug">Debug</option>
+            <option value="log">Log</option>
+          </select>
+        </div>
+        <div>
+          <label for="logSearch">Search</label>
+          <input id="logSearch" placeholder="Search message, route, rider, resident...">
+        </div>
+        <button class="btn btn-primary" id="refreshLogsBtn">Refresh</button>
+        <button class="btn btn-secondary" id="clearLogSearchBtn">Clear</button>
+      </div>
+      <div class="logs-meta" id="logsMeta"></div>
+      <div class="logs-list" id="logsList" style="margin-top:10px">
+        <div class="log-row"><span></span><span></span><span class="log-message">Loading logs...</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="residentModal" class="modal hidden">
+    <div class="modal-inner">
+      <h2 id="residentModalTitle" style="margin-bottom:8px">Edit resident</h2>
+      <input type="hidden" id="editResidentId">
+      <div class="row">
+        <div><label for="resName">Name</label><input id="resName"></div>
+        <div><label for="resPhone">Phone</label><input id="resPhone"></div>
+      </div>
+      <div class="row">
+
+        <div>
+          <label for="resPreference">Native push + global call preference</label>
+          <select id="resPreference">
+            <option value="push">Native push only</option>
+            <option value="call">Global calls only</option>
+            <option value="both">Native push + global calls</option><option value="none">Both off</option>
+          </select>
+        </div>
+      </div>
+      <label for="resAddress">Address</label>
+      <input id="resAddress"><label for="resLocality">Locality</label><input id="resLocality"><label for="resStreet">Street</label><input id="resStreet"><label for="resLane">Lane</label><input id="resLane"><label for="resPincode">Pincode</label><input id="resPincode">
+      <div class="row">
+        <div><label for="resLat">Latitude</label><input id="resLat" type="number" step="any"></div>
+        <div><label for="resLng">Longitude</label><input id="resLng" type="number" step="any"></div>
+      </div>
+
+      <div class="switch-row">
+        <label for="resComms">Communications enabled for this user</label>
+        <input id="resComms" type="checkbox" style="width:auto;transform:scale(1.3)">
+      </div>
+      <div id="webPushSettings" hidden>
+      <div class="switch-row">
+        <label for="resWebPush">Web/PWA push enabled</label>
+        <input id="resWebPush" type="checkbox" style="width:auto;transform:scale(1.3)">
+      </div>
+      <p class="muted" id="resWebPushHelp">Applies to registered web browsers and installed PWAs. The resident must register a browser token once before admin can enable it.</p>
+      </div>
+      <p class="muted">Tap the map to set location pin</p>
+      <div id="pinMap"></div>
+      <div class="actions">
+        <button class="btn btn-primary" id="saveResidentBtn">Save</button>
+        <button class="btn btn-secondary" id="cancelResidentBtn">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="riderActivityModal" class="modal rider-activity-modal hidden" role="dialog" aria-modal="true" aria-labelledby="riderActivityTitle">
+    <div class="modal-inner">
+      <div class="topbar" style="margin-bottom:8px">
+        <div>
+          <span class="eyebrow">Rider activity</span>
+          <h2 id="riderActivityTitle" style="margin:4px 0 0">Recent events</h2>
+          <p class="muted" id="riderActivitySubtitle"></p>
+        </div>
+        <button class="btn btn-secondary" id="closeRiderActivityBtn" type="button">Close</button>
+      </div>
+      <div class="rider-activity-list" id="riderActivityList" aria-live="polite">
+        <div class="rider-activity-empty">Loading rider activity…</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="riderEditModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="riderEditTitle">
+    <div class="modal-inner" style="width:min(560px,100%)">
+      <div class="topbar"><div><span class="eyebrow">Rider profile</span><h2 id="riderEditTitle" style="margin:4px 0 0">Edit rider details</h2></div><button class="btn btn-secondary" id="closeRiderEditBtn" type="button">Close</button></div>
+      <input id="editRiderId" type="hidden">
+      <label for="editRiderName">Full name</label><input id="editRiderName" autocomplete="name">
+      <label for="editRiderPhone">Login phone number</label><input id="editRiderPhone" inputmode="tel" autocomplete="tel">
+      <label for="editRiderVehicle">Vehicle number</label><input id="editRiderVehicle">
+      <div class="switch-row"><label for="editRiderEnabled">Rider account enabled</label><input id="editRiderEnabled" type="checkbox" style="width:auto;transform:scale(1.2)"></div>
+      <div class="actions"><button class="btn btn-primary" id="saveRiderBtn" type="button">Save rider</button><button class="btn btn-secondary" id="cancelRiderEditBtn" type="button">Cancel</button></div>
+    </div>
+  </div>
+
+  <div id="residentDevicesModal" class="modal resident-devices-modal hidden" role="dialog" aria-modal="true" aria-labelledby="residentDevicesTitle">
+    <div class="modal-inner">
+      <div class="topbar"><div><span class="eyebrow">Registered installations</span><h2 id="residentDevicesTitle" style="margin:4px 0 0">Resident app devices</h2><p class="muted" id="residentDevicesSubtitle"></p></div><button class="btn btn-secondary" type="button" id="closeResidentDevicesBtn">Close</button></div>
+      <div id="residentDevicesList"></div>
+    </div>
+  </div>
+
+  <div id="toast" role="status" class="toast hidden"></div>
+
+  <script>
+    const API = window.location.origin;
+    const TOKEN_KEY = 'wt_admin_token';
+    let pinMap, pinMarker;
+    let logsTimer = null;
+    const expandedRiderInstallations = new Set();
+
+    function escapeHtml(value) { const el=document.createElement('span'); el.textContent=String(value??''); return el.innerHTML; }
+    let residentPage=1;
+    function token() { return localStorage.getItem(TOKEN_KEY); }
+    function setToken(t) { localStorage.setItem(TOKEN_KEY, t); }
+    function clearToken() { localStorage.removeItem(TOKEN_KEY); }
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      setTimeout(() => el.classList.add('hidden'), 2800);
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+      }[char]));
+    }
+
+    async function api(path, options = {}) {
+      const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+      if (token()) headers.Authorization = `Bearer ${token()}`;
+      const res = await fetch(`${API}${path}`, { ...options, headers });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        clearToken();
+        showLogin();
+        throw new Error('Session expired or wrong credentials');
+      }
+      if (!res.ok) throw new Error(data.message || data.error || data.details || `Request failed (HTTP ${res.status})`);
+      return data;
+    }
+
+    function showLogin() {
+      stopAiLive();
+      document.getElementById('loginView').classList.remove('hidden');
+      document.getElementById('adminView').classList.add('hidden');
+    }
+
+    function showAdmin() {
+      document.getElementById('loginView').classList.add('hidden');
+      document.getElementById('adminView').classList.remove('hidden');
+    }
+
+    function setAdminLoading(visible, error = '') {
+      const overlay=document.getElementById('adminLoading');
+      document.getElementById('adminLoadingText').textContent=error || 'Loading your dashboard…';
+      document.getElementById('adminLoadingRetry').classList.toggle('hidden',!error);
+      overlay.classList.toggle('hidden',!visible);
+      document.getElementById('adminView').setAttribute('aria-busy',String(visible));
+    }
+
+    async function loadAdminInitialData() {
+      setAdminLoading(true);
+      try {
+        await loadOverview();
+        const requestedPage = window.location.hash.slice(1);
+        await showAdminPage(requestedPage || 'overview', false);
+        setAdminLoading(false);
+      } catch(error) {
+        if(document.getElementById('adminView').classList.contains('hidden')) {
+          setAdminLoading(false);
+          throw error;
+        }
+        setAdminLoading(true,`Could not load dashboard data. ${error.message || 'Check your connection and retry.'}`);
+      }
+    }
+
+    async function login() {
+      const username = document.getElementById('loginUser').value.trim();
+      const password = document.getElementById('loginPass').value;
+      document.getElementById('loginError').textContent = '';
+      try {
+        const data = await api('/api/admin/login', {
+          method: 'POST',
+          body: JSON.stringify({ username, password }),
+        });
+        setToken(data.token);
+        showAdmin();
+        await loadAdminInitialData();
+      } catch (e) {
+        if(document.getElementById('loginView').classList.contains('hidden')) showLogin();
+        document.getElementById('loginError').textContent = e.message || 'Login failed';
+      }
+    }
+    document.getElementById('adminLoadingRetry').onclick=loadAdminInitialData;
+
+    let activeAdminPage = 'overview';
+    async function showAdminPage(page, updateLocation = true) {
+      if (page === 'otp' && !window._mockOtpEnabled) page = 'overview';
+      if (!['overview', 'residents', 'otp', 'ai-operations', 'ai-test'].includes(page)) page = 'overview';
+      if (activeAdminPage === 'ai-test' && page !== 'ai-test') stopAiLive();
+      activeAdminPage = page;
+      document.getElementById('overviewPage').classList.toggle('hidden', page !== 'overview');
+      document.getElementById('residentsPage').classList.toggle('hidden', page !== 'residents');
+      document.getElementById('otpPage').classList.toggle('hidden', page !== 'otp');
+      document.getElementById('aiOperationsPage').classList.toggle('hidden', page !== 'ai-operations');
+      document.getElementById('aiTestPage').classList.toggle('hidden', page !== 'ai-test');
+      document.querySelectorAll('[data-admin-page]').forEach((button) => {
+        if (button.dataset.adminPage === page) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+      });
+      if (updateLocation && window.location.hash !== `#${page}`) {
+        history.pushState(null, '', `#${page}`);
+      }
+      if (page === 'residents') await loadResidentsPage();
+      if (page === 'otp') await loadMockOtpRequests();
+      if (page === 'ai-operations') await loadAiOperations();
+      if (page === 'ai-test') await loadAiTestTargets();
+    }
+    document.querySelectorAll('[data-admin-page]').forEach((button) => {
+      button.onclick = () => showAdminPage(button.dataset.adminPage).catch((error) => toast(error.message));
+    });
+    window.addEventListener('popstate', () => {
+      showAdminPage(window.location.hash.slice(1) || 'overview', false).catch((error) => toast(error.message));
+    });
+
+    let mockOtpRows = [];
+    async function loadMockOtpRequests() {
+      if (!window._mockOtpEnabled || activeAdminPage !== 'otp') return;
+      const data = await api('/api/admin/mock-otp-requests');
+      mockOtpRows = data.requests || [];
+      const list = document.getElementById('otpRequestsList');
+      list.innerHTML = mockOtpRows.length ? mockOtpRows.map((request, index) => `
+        <div class="item otp-request" data-expiry="${escapeHtml(request.expires_at)}">
+          <div class="item-head"><div><div class="item-title">${escapeHtml(request.phone_number)}</div>
+          <div class="muted">${escapeHtml(request.user_type.replaceAll('_', ' '))} · Device ${escapeHtml(String(request.client_id||'').slice(-6)||'unknown')} · Expires in <span class="otp-expiry">—</span></div></div>
+            <strong class="otp-code">${escapeHtml(request.otp_code)}</strong></div>
+          <button class="btn btn-secondary btn-sm copy-otp" data-index="${index}" type="button">Copy code</button>
+        </div>`).join('') : '<p class="muted">No active requests. New requests will appear here.</p>';
+      list.querySelectorAll('.copy-otp').forEach(button => button.onclick = async () => {
+        const request = mockOtpRows[Number(button.dataset.index)];
+        try { await navigator.clipboard.writeText(request.otp_code); toast('OTP copied'); }
+        catch { toast('Clipboard unavailable; select and copy the code.'); }
+      });
+      updateOtpCountdowns();
+    }
+    function updateOtpCountdowns() {
+      document.querySelectorAll('.otp-request').forEach(row => {
+        const remaining = Math.max(0, Math.ceil((Date.parse(row.dataset.expiry) - Date.now()) / 1000));
+        row.querySelector('.otp-expiry').textContent = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
+        if (!remaining) row.remove();
+      });
+    }
+    document.getElementById('refreshOtpRequests').onclick = () => loadMockOtpRequests().catch(error => toast(error.message));
+    setInterval(updateOtpCountdowns, 1000);
+    setInterval(() => {
+      if (activeAdminPage === 'otp' && window._mockOtpEnabled && token() && !document.hidden) loadMockOtpRequests().catch(() => {});
+    }, 10000);
+
+    async function loadOverview() {
+      const data = await api('/api/admin/overview?includeResidents=false');
+      document.getElementById('proximityThreshold').value = data.settings.proximityThreshold;
+      document.getElementById('communicationsComputing').checked = data.settings.communicationsComputingEnabled;
+      document.getElementById('isTrackingEnabled').checked = data.settings.isTrackingEnabled !== false;
+      document.getElementById('trackingState').textContent = data.settings.isTrackingEnabled !== false ? 'Enabled' : 'Paused';
+      window._globalAlertsEnabled = data.settings.communicationsComputingEnabled === true && data.settings.isTrackingEnabled !== false;
+      window._webPushEnabled = data.webPushEnabled === true;
+      window._mockOtpEnabled = data.mockOtpEnabled === true;
+      document.getElementById('webPushSettings').hidden = !window._webPushEnabled;
+      document.getElementById('otpPageTab').classList.toggle('hidden', !window._mockOtpEnabled);
+      document.getElementById('residentCount').textContent=data.residentCount;
+      window._riderDetails=data.riderDetails || [];
+      renderRiders(window._riderDetails.map(rider => rider.id));
+      if (!window._mockOtpEnabled && activeAdminPage === 'otp') await showAdminPage('overview');
+    }
+
+    async function loadAiOperations() {
+      const [residentData, overview, assignments, requests] = await Promise.all([
+        api('/api/admin/residents?page=1&limit=200'),
+        api('/api/admin/overview?includeResidents=false'),
+        api('/api/admin/ai/assignments'),
+        api('/api/admin/ai/requests'),
+      ]);
+      const residents=residentData.residents||[];
+      const riders=overview.riderDetails||[];
+      const residentSelect=document.getElementById('aiResidentSelect');
+      const riderSelect=document.getElementById('aiRiderSelect');
+      const streetRider=document.getElementById('aiStreetRiderSelect');
+      const zoneRider=document.getElementById('aiZoneRiderSelect');
+      residentSelect.innerHTML=residents.map(r=>`<option value="${escapeHtml(r.id)}">${escapeHtml(r.name||r.phoneNumber||r.id)}</option>`).join('')||'<option value="">No residents</option>';
+      const riderOptions=riders.map(r=>`<option value="${escapeHtml(r.id)}">${escapeHtml(r.id)} · ${escapeHtml(r.name||'Rider')}</option>`).join('')||'<option value="">No riders</option>';
+      riderSelect.innerHTML=riderOptions; streetRider.innerHTML=riderOptions; zoneRider.innerHTML=riderOptions;
+      document.getElementById('aiAssignmentsList').innerHTML=(assignments.data||[]).map(a=>{const mode=a.assigned_by==='admin'?'Manual override':'Auto geo';return `<div class="item"><strong>${escapeHtml(a.app_residents?.name||a.resident_id)}</strong> → ${escapeHtml(a.app_riders?.name||a.rider_id)} <span class="chip ${a.assigned_by==='admin'?'':'on'}">${escapeHtml(mode)}</span><span class="muted"> · ${escapeHtml(a.app_residents?.street||'Street not set')}, ${escapeHtml(a.app_residents?.locality||'')}</span><button class="btn btn-danger btn-sm" data-unassign="${escapeHtml(a.resident_id)}">Remove</button></div>`;}).join('')||'<p>No resident assignments yet.</p>';
+      document.getElementById('aiAssignmentsList').querySelectorAll('[data-unassign]').forEach(b=>b.onclick=async()=>{await api(`/api/admin/ai/assignments/${encodeURIComponent(b.dataset.unassign)}`,{method:'DELETE'});await loadAiOperations();});
+      document.getElementById('aiRequestsList').innerHTML=(requests.data||[]).map(r=>`<article class="item"><div class="item-head"><div><strong>${escapeHtml(r.category.replaceAll('_',' '))}</strong><div>${escapeHtml(r.app_residents?.name||'Resident')} · ${escapeHtml(r.app_residents?.phone_number||'')} · ${escapeHtml([r.street_name,r.locality].filter(Boolean).join(', '))}</div><p>${escapeHtml(r.description)}</p><small>${escapeHtml(new Date(r.created_at).toLocaleString())} · Assigned rider: ${escapeHtml(r.assigned_rider_id||'Unassigned')}</small></div><div><span class="chip">${escapeHtml(r.status)}</span><select data-request-status="${escapeHtml(r.id)}"><option value="acknowledged">Acknowledge</option><option value="in_progress">In progress</option><option value="resolved">Resolve</option><option value="rejected">Reject</option></select><button class="btn btn-secondary btn-sm" data-save-request="${escapeHtml(r.id)}">Update</button></div></div></article>`).join('')||'<p>No service requests yet.</p>';
+      document.getElementById('aiRequestsList').querySelectorAll('[data-save-request]').forEach(b=>b.onclick=async()=>{const id=b.dataset.saveRequest;const status=document.querySelector(`[data-request-status="${CSS.escape(id)}"]`).value;await api(`/api/admin/ai/requests/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify({status})});toast('Request updated');await loadAiOperations();});
+      await Promise.all([loadAiStreets(), loadAiZones()]);
+    }
+    async function loadAiZones(){
+      const riderId=document.getElementById('aiZoneRiderSelect').value;
+      const box=document.getElementById('aiZonesList');
+      if(!riderId){box.textContent='No riders configured.';return;}
+      const {data=[]}=await api(`/api/admin/ai/riders/${encodeURIComponent(riderId)}/zones`);
+      box.innerHTML=data.map(z=>{
+        const desc=z.zone_type==='box'
+          ?`lat ${z.min_lat}..${z.max_lat}, lng ${z.min_lng}..${z.max_lng}`
+          :`center (${z.center_lat}, ${z.center_lng}) · ${z.radius_meters}m`;
+        return `<div class="item"><strong>${escapeHtml(z.label||z.locality||'Zone')}</strong> <span class="muted">${escapeHtml(desc)}</span> <span class="chip ${z.active?'on':'off'}">${z.active?'Active':'Inactive'}</span> <button class="btn btn-secondary btn-sm" data-zone-active="${escapeHtml(z.id)}" data-next-active="${!z.active}">${z.active?'Pause':'Activate'}</button> <button class="btn btn-danger btn-sm" data-zone-delete="${escapeHtml(z.id)}">Delete</button></div>`;
+      }).join('')||'<p>No geo coverage zones configured for this rider yet.</p>';
+      box.querySelectorAll('[data-zone-active]').forEach(b=>b.onclick=async()=>{await api(`/api/admin/ai/zones/${encodeURIComponent(b.dataset.zoneActive)}`,{method:'PATCH',body:JSON.stringify({active:b.dataset.nextActive==='true'})});await loadAiOperations();});
+      box.querySelectorAll('[data-zone-delete]').forEach(b=>b.onclick=async()=>{await api(`/api/admin/ai/zones/${encodeURIComponent(b.dataset.zoneDelete)}`,{method:'DELETE'});toast('Zone deleted');await loadAiOperations();});
+    }
+    async function loadAiStreets(){
+      const riderId=document.getElementById('aiStreetRiderSelect').value;
+      const box=document.getElementById('aiStreetsList');
+      if(!riderId){box.textContent='No riders configured.';return;}
+      const {data=[]}=await api(`/api/admin/ai/riders/${encodeURIComponent(riderId)}/streets`);
+      box.innerHTML=data.map(s=>`<div class="item"><strong>${escapeHtml(s.street_name)}</strong> ${escapeHtml(s.locality||'')} <span class="chip ${s.active?'on':'off'}">${s.active?'Active':'Inactive'}</span><button class="btn btn-secondary btn-sm" data-street-active="${escapeHtml(s.id)}" data-next-active="${!s.active}">${s.active?'Pause':'Activate'}</button></div>`).join('')||'<p>No streets assigned to this rider.</p>';
+      box.querySelectorAll('[data-street-active]').forEach(b=>b.onclick=async()=>{await api(`/api/admin/ai/streets/${encodeURIComponent(b.dataset.streetActive)}`,{method:'PATCH',body:JSON.stringify({active:b.dataset.nextActive==='true'})});await loadAiStreets();});
+    }
+    async function loadAiTestTargets(){
+      const role=document.getElementById('aiTestRole').value;
+      const select=document.getElementById('aiTestTarget');
+      document.getElementById('aiTestStatus').textContent='Loading test accounts…';
+      try{
+        if(role==='admin'){
+          select.innerHTML='<option value="admin">Platform-wide admin analytics</option>';
+          select.disabled=true;
+          document.getElementById('aiTestStatus').textContent='Ready. Ask about resident counts, rider counts, localities, zones, or service requests.';
+          return;
+        }
+        select.disabled=false;
+        if(role==='resident'){
+          const result=await api('/api/admin/residents?page=1&limit=200');
+          select.innerHTML=(result.residents||[]).map(r=>`<option value="${escapeHtml(r.id)}">${escapeHtml(r.name||r.phoneNumber||r.id)} · ${escapeHtml(r.phoneNumber||'')}</option>`).join('')||'<option value="">No residents found</option>';
+        }else{
+          const result=await api('/api/admin/overview?includeResidents=false');
+          select.innerHTML=(result.riderDetails||[]).map(r=>`<option value="${escapeHtml(r.id)}">${escapeHtml(r.id)} · ${escapeHtml(r.name||'Rider')}</option>`).join('')||'<option value="">No riders found</option>';
+        }
+        document.getElementById('aiTestStatus').textContent='Ready. Write actions will run in dry-run mode.';
+      }catch(error){document.getElementById('aiTestStatus').textContent=`Could not load test accounts: ${error.message}`;}
+    }
+    document.getElementById('aiTestRole').onchange=()=>loadAiTestTargets();
+    document.getElementById('runAiTest').onclick=async()=>{
+      const button=document.getElementById('runAiTest');
+      const status=document.getElementById('aiTestStatus');
+      const result=document.getElementById('aiTestResult');
+      const prompt=document.getElementById('aiTestPrompt').value.trim();
+      const targetId=document.getElementById('aiTestTarget').value;
+      if(!targetId||prompt.length<2){status.textContent='Choose an account and enter a prompt.';return;}
+      button.disabled=true;button.textContent='Testing…';status.textContent='Sending prompt to Gemini and running allowed tools…';result.classList.add('hidden');
+      try{
+        const response=await api('/api/admin/ai/test',{method:'POST',body:JSON.stringify({role:document.getElementById('aiTestRole').value,targetId,prompt})});
+        document.getElementById('aiTestAnswer').textContent=response.data.answer||'No response text.';
+        document.getElementById('aiTestTools').innerHTML=(response.data.toolCalls||[]).map(call=>`<details class="item"><summary>${escapeHtml(call.name)} · ${call.ok?'success':'failed'}${call.dryRun?' · dry run':''}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(JSON.stringify(call.result??call.error,null,2))}</pre></details>`).join('')||'<p class="muted">Gemini answered without calling a tool.</p>';
+        result.classList.remove('hidden');status.textContent=`Test complete for ${response.data.role}: ${response.data.target.name||response.data.target.id}.`;
+      }catch(error){status.textContent=`Test failed: ${error.message}`;}
+      finally{button.disabled=false;button.textContent='Run test';}
+    };
+
+    let aiLiveSocket=null, aiLiveStream=null, aiLiveContext=null, aiLiveProcessor=null, aiLiveSource=null;
+    let aiLiveOpenTimer=null, aiLiveSetupTimer=null, aiLiveFailure='', aiLiveSetupComplete=false, aiLiveIntentionalClose=false;
+    let aiLiveSources=[], aiLiveNextPlayAt=0, aiLiveLatestSpeech='', aiLiveLastSpeechAt=0, aiLiveFirstAudioPending=false;
+    const aiLiveToolNames={getAdminAnalytics:'Admin analytics',getVehicleStatus:'Vehicle status',getAssignedRoute:'Assigned route',getPendingRequests:'Pending requests',prepareMissedCollectionReport:'Prepare missed-collection report',prepareCollectionStatusUpdate:'Prepare collection update',prepareServiceRequestStatusUpdate:'Prepare request status update',confirmPreparedAction:'Confirm spoken action',cancelPreparedAction:'Cancel prepared action'};
+    function setAiLiveState(label, status){document.getElementById('aiLiveState').textContent=label;document.getElementById('aiLiveStatus').textContent=status||label;}
+    function addAiLiveLine(who,text){
+      const box=document.getElementById('aiLiveTranscript');
+      if(box.textContent==='Transcript and assistant replies will appear here.')box.textContent='';
+      const row=document.createElement('div');row.style.marginBottom='8px';
+      const strong=document.createElement('strong');strong.textContent=`${who}: `;row.appendChild(strong);row.appendChild(document.createTextNode(String(text||'')));box.appendChild(row);box.scrollTop=box.scrollHeight;
+    }
+    function addAiLiveTool(name,result,error){
+      const row=document.createElement('div');row.className='item';
+      const label=document.createElement('strong');label.textContent=aiLiveToolNames[name]||name;row.appendChild(label);
+      const detail=document.createElement('div');detail.className='muted';detail.textContent=error||JSON.stringify(result);row.appendChild(detail);
+      document.getElementById('aiLiveTools').prepend(row);
+    }
+    function bytesToBase64(bytes){let binary='';const chunk=0x8000;for(let i=0;i<bytes.length;i+=chunk)binary+=String.fromCharCode(...bytes.subarray(i,i+chunk));return btoa(binary);}
+    function resampleFloat(input,fromRate,toRate){
+      if(fromRate===toRate)return input;
+      const ratio=fromRate/toRate, length=Math.floor(input.length/ratio), output=new Float32Array(length);
+      for(let i=0;i<length;i++){const start=Math.floor(i*ratio),end=Math.min(Math.floor((i+1)*ratio),input.length);let sum=0;for(let j=start;j<end;j++)sum+=input[j];output[i]=sum/Math.max(1,end-start);}
+      return output;
+    }
+    function pcm16Base64(floatSamples){
+      const pcm=new Int16Array(floatSamples.length);
+      for(let i=0;i<floatSamples.length;i++){const sample=Math.max(-1,Math.min(1,floatSamples[i]));pcm[i]=sample<0?sample*32768:sample*32767;}
+      return bytesToBase64(new Uint8Array(pcm.buffer));
+    }
+    function base64PcmToFloat(base64){
+      const raw=atob(base64), pcm=new Int16Array(raw.length/2);
+      for(let i=0;i<pcm.length;i++)pcm[i]=(raw.charCodeAt(i*2)|(raw.charCodeAt(i*2+1)<<8))<<16>>16;
+      const samples=new Float32Array(pcm.length);for(let i=0;i<pcm.length;i++)samples[i]=pcm[i]/32768;return samples;
+    }
+    function queueAiLiveAudio(base64,mimeType){
+      if(!aiLiveContext)return;
+      const match=String(mimeType||'').match(/rate=(\d+)/i),rate=Number(match?.[1])||24000;
+      const samples=base64PcmToFloat(base64),buffer=aiLiveContext.createBuffer(1,samples.length,rate);buffer.copyToChannel(samples,0);
+      const source=aiLiveContext.createBufferSource();source.buffer=buffer;source.connect(aiLiveContext.destination);
+      const start=Math.max(aiLiveContext.currentTime+0.03,aiLiveNextPlayAt);source.start(start);aiLiveNextPlayAt=start+buffer.duration;aiLiveSources.push(source);
+      if(aiLiveFirstAudioPending){aiLiveFirstAudioPending=false;if(aiLiveLastSpeechAt)document.getElementById('aiLiveLatency').textContent=`First-audio latency: ~${Math.max(0,Date.now()-aiLiveLastSpeechAt)} ms after speech transcription`;}
+      source.onended=()=>{aiLiveSources=aiLiveSources.filter(item=>item!==source);};
+    }
+    function stopAiLivePlayback(){for(const source of aiLiveSources){try{source.stop();}catch{}}aiLiveSources=[];if(aiLiveContext)aiLiveNextPlayAt=aiLiveContext.currentTime;}
+    async function sendAiLiveToolCalls(calls){
+      if(!aiLiveSocket||aiLiveSocket.readyState!==WebSocket.OPEN)return;
+      const role=document.getElementById('aiTestRole').value,targetId=document.getElementById('aiTestTarget').value;
+      const responses=[];
+      for(const call of calls){
+        const name=call.name||'unknown';let result,error;
+        try{
+          const response=await api('/api/admin/ai/live-tool',{method:'POST',body:JSON.stringify({role,targetId,name,arguments:call.args||{},spokenText:aiLiveLatestSpeech})});
+          result=response.data;addAiLiveTool(name,result);
+        }catch(e){error=e.message;result={error};addAiLiveTool(name,null,error);}
+        responses.push({id:call.id,name,response:result||{error:error||'Tool failed'}});
+        if(name==='confirmPreparedAction'&&result?.saved){addAiLiveLine('TrashBuddy',role==='resident'?'Your missed-collection request was submitted.':'The collection update was recorded.');}
+        if(name==='cancelPreparedAction'&&result?.cancelled)addAiLiveLine('TrashBuddy','Okay, I cancelled that. Nothing was saved.');
+      }
+      if(aiLiveSocket?.readyState===WebSocket.OPEN)aiLiveSocket.send(JSON.stringify({toolResponse:{functionResponses:responses}}));
+      aiLiveLatestSpeech='';
+    }
+    function clearAiLiveTimers(){clearTimeout(aiLiveOpenTimer);clearTimeout(aiLiveSetupTimer);aiLiveOpenTimer=null;aiLiveSetupTimer=null;}
+    async function stopAiLive(preserveStatus=false){
+      const socket=aiLiveSocket;aiLiveSocket=null;
+      aiLiveIntentionalClose=true;
+      clearAiLiveTimers();
+      if(aiLiveProcessor){aiLiveProcessor.onaudioprocess=null;try{aiLiveProcessor.disconnect();}catch{}aiLiveProcessor=null;}
+      if(aiLiveSource){try{aiLiveSource.disconnect();}catch{}aiLiveSource=null;}
+      if(aiLiveStream){aiLiveStream.getTracks().forEach(track=>track.stop());aiLiveStream=null;}
+      stopAiLivePlayback();
+      if(socket&&socket.readyState<2){try{socket.close(1000,'Admin live test ended');}catch{}}
+      if(aiLiveContext){const context=aiLiveContext;aiLiveContext=null;try{await context.close();}catch{}}
+      document.getElementById('aiTestRole').disabled=false;document.getElementById('aiTestTarget').disabled=false;
+      document.getElementById('startAiLive').disabled=false;document.getElementById('stopAiLive').disabled=true;
+      if(!preserveStatus&&document.getElementById('aiLiveState').textContent!=='Not connected')setAiLiveState('Disconnected','Live voice test stopped.');
+    }
+    document.getElementById('stopAiLive').onclick=()=>stopAiLive();
+    document.getElementById('startAiLive').onclick=async()=>{
+      const start=document.getElementById('startAiLive'),stop=document.getElementById('stopAiLive');
+      const role=document.getElementById('aiTestRole').value,targetId=document.getElementById('aiTestTarget').value;
+      if(!targetId){setAiLiveState('Select account','Choose a resident or rider above first.');return;}
+      if(!navigator.mediaDevices?.getUserMedia||!window.WebSocket){setAiLiveState('Unsupported browser','Use a modern browser with microphone access.');return;}
+      aiLiveFailure='';
+      aiLiveSetupComplete=false;aiLiveIntentionalClose=false;
+      start.disabled=true;document.getElementById('aiTestRole').disabled=true;document.getElementById('aiTestTarget').disabled=true;
+      document.getElementById('aiLiveTranscript').textContent='';document.getElementById('aiLiveTools').replaceChildren();
+      document.getElementById('aiLiveLatency').textContent='First-audio latency: —';
+      setAiLiveState('Microphone','Waiting for microphone permission…');
+      try{
+        let micTimedOut=false;
+        let micTimer;
+        const micRequest=navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+        micRequest.then(stream=>{if(micTimedOut)stream.getTracks().forEach(track=>track.stop());}).catch(()=>{});
+        const micTimeout=new Promise((_,reject)=>{micTimer=setTimeout(()=>{micTimedOut=true;reject(new Error('Microphone permission timed out. Allow microphone access in the browser, then try again.'));},45000);});
+        try{aiLiveStream=await Promise.race([micRequest,micTimeout]);}finally{clearTimeout(micTimer);}
+        aiLiveContext=new AudioContext({sampleRate:16000});await aiLiveContext.resume();
+        setAiLiveState('Creating session','Requesting a short-lived Gemini Live token…');
+        const tokenController=new AbortController(), tokenTimer=setTimeout(()=>tokenController.abort(),20000);
+        let sessionResponse;
+        try{sessionResponse=await api('/api/admin/ai/live-session',{method:'POST',body:JSON.stringify({role,targetId}),signal:tokenController.signal});}
+        catch(error){if(error.name==='AbortError')throw new Error('Gemini token request timed out. Check the backend log for the /api/admin/ai/live-session error.');throw error;}
+        finally{clearTimeout(tokenTimer);}
+        const {data}=sessionResponse;
+        if(!data?.token||!data?.setup)throw new Error('Backend returned an incomplete Gemini Live session. Restart the backend and confirm it is running the latest code.');
+        setAiLiveState('Opening socket','Opening the Gemini Live audio connection…');
+        const url=`wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(data.token)}`;
+        aiLiveSocket=new WebSocket(url);aiLiveLatestSpeech='';aiLiveLastSpeechAt=0;aiLiveFirstAudioPending=false;aiLiveNextPlayAt=0;
+        aiLiveOpenTimer=setTimeout(()=>{aiLiveFailure='Gemini Live WebSocket did not open within 15 seconds. Check network/VPN access to generativelanguage.googleapis.com.';setAiLiveState('Socket timeout',aiLiveFailure);stopAiLive(true);},15000);
+        aiLiveSocket.onopen=()=>{
+          clearTimeout(aiLiveOpenTimer);aiLiveOpenTimer=null;
+          setAiLiveState('Configuring','Socket opened; waiting for Gemini to accept the model and tool setup…');
+          aiLiveSocket.send(JSON.stringify({setup:data.setup}));
+          aiLiveSetupTimer=setTimeout(()=>{
+            const timeoutDetail='Gemini opened the socket but did not send setupComplete within 20 seconds. Check GEMINI_LIVE_MODEL and the WebSocket setup frames in browser DevTools.';
+            aiLiveFailure=aiLiveFailure?`${aiLiveFailure} ${timeoutDetail}`:timeoutDetail;
+            setAiLiveState('Setup timeout',aiLiveFailure);stopAiLive(true);
+          },20000);
+        };
+        aiLiveSocket.onmessage=async(event)=>{
+          let raw=event.data,rawBytes=null;
+          try{
+            if(raw instanceof Blob){rawBytes=await raw.arrayBuffer();raw=new TextDecoder('utf-8',{fatal:false}).decode(rawBytes);}
+            else if(raw instanceof ArrayBuffer){rawBytes=raw;raw=new TextDecoder('utf-8',{fatal:false}).decode(rawBytes);}
+            const message=JSON.parse(raw);
+            if(message.error){const detail=message.error.message||message.error.status||JSON.stringify(message.error);aiLiveFailure=`Gemini rejected the Live setup (code ${message.error.code||'unknown'}): ${detail}`;setAiLiveState('Setup rejected',aiLiveFailure);stopAiLive(true);return;}
+            if(message.setupComplete){
+              aiLiveSetupComplete=true;
+              clearTimeout(aiLiveSetupTimer);aiLiveSetupTimer=null;
+              setAiLiveState('Listening','Live Gemini audio is connected. Speak naturally; you can interrupt while TrashBuddy is speaking.');
+              start.disabled=true;stop.disabled=false;
+              const source=aiLiveContext.createMediaStreamSource(aiLiveStream),processor=aiLiveContext.createScriptProcessor(4096,1,1);aiLiveSource=source;aiLiveProcessor=processor;
+              processor.onaudioprocess=(audioEvent)=>{
+                if(aiLiveSocket?.readyState!==WebSocket.OPEN)return;
+                const samples=resampleFloat(audioEvent.inputBuffer.getChannelData(0),aiLiveContext.sampleRate,16000);
+                if(!samples.length)return;
+                const mute=audioEvent.outputBuffer.getChannelData(0);mute.fill(0);
+                aiLiveSocket.send(JSON.stringify({realtimeInput:{audio:{data:pcm16Base64(samples),mimeType:'audio/pcm;rate=16000'}}}));
+              };
+              source.connect(processor);processor.connect(aiLiveContext.destination);
+            }
+            const content=message.serverContent;
+            if(content?.inputTranscription?.text){const text=content.inputTranscription.text;aiLiveLatestSpeech+=text;aiLiveLastSpeechAt=Date.now();aiLiveFirstAudioPending=true;addAiLiveLine('You',text);}
+            if(content?.outputTranscription?.text)addAiLiveLine('TrashBuddy',content.outputTranscription.text);
+            if(content?.modelTurn?.parts){for(const part of content.modelTurn.parts){if(part.inlineData?.data)queueAiLiveAudio(part.inlineData.data,part.inlineData.mimeType);}}
+            if(content?.interrupted)stopAiLivePlayback();
+            if(message.toolCall?.functionCalls?.length){
+              const calls=message.toolCall.functionCalls.map(call=>({id:call.id,name:call.name,args:call.args||{}}));
+              await sendAiLiveToolCalls(calls);
+            }
+            if(message.goAway)setAiLiveState('Session ending','Gemini is ending this Live session; start again for a fresh session.');
+          }catch(error){
+            if(error instanceof SyntaxError){
+              const byteView=rawBytes?new Uint8Array(rawBytes):new TextEncoder().encode(String(raw));
+              const hex=Array.from(byteView.slice(0,24),byte=>byte.toString(16).padStart(2,'0')).join(' ');
+              const preview=String(raw).replace(/[^\x20-\x7e]/g,'·').slice(0,160);
+              const diagnostic=`Gemini sent a ${byteView.length}-byte frame that was not JSON before setup completed. Bytes: ${hex||'(empty)'}. Text preview: ${preview||'(empty)'}`;
+              console.warn('[AI Live admin] Unparsed Gemini frame',{length:byteView.length,hex,preview});
+              if(!aiLiveSetupComplete){aiLiveFailure=diagnostic;setAiLiveState('Unparsed Gemini frame',diagnostic);}
+              return;
+            }
+            aiLiveFailure=`Could not process Gemini Live message: ${error.message}`;setAiLiveState('Message error',aiLiveFailure);stopAiLive(true);
+          }
+        };
+        aiLiveSocket.onerror=()=>{aiLiveFailure='The browser could not establish the Gemini Live WebSocket. Check DevTools Network/Console for the handshake response and verify the model is enabled for this API key.';setAiLiveState('Connection error',aiLiveFailure);};
+        aiLiveSocket.onclose=(event)=>{
+          if(aiLiveIntentionalClose)return;
+          const failure=aiLiveFailure||(!aiLiveSetupComplete
+            ?`Gemini closed the WebSocket before setup completed (code ${event.code}${event.wasClean?', clean':''}${event.reason?`, reason: ${event.reason}`:''}). Verify the model and setup; see the browser DevTools Network frame details.`
+            :`Gemini Live ended the session (code ${event.code}${event.reason?`, reason: ${event.reason}`:''}).`);
+          aiLiveFailure=failure;setAiLiveState('Disconnected',failure);stopAiLive(true).catch(()=>{});
+        };
+      }catch(error){aiLiveFailure=error.message;await stopAiLive(true);setAiLiveState('Could not start',aiLiveFailure);}
+    };
+    document.getElementById('saveAiAssignment').onclick=async()=>{const residentId=document.getElementById('aiResidentSelect').value;const riderId=document.getElementById('aiRiderSelect').value;if(!residentId||!riderId)return toast('Add a resident and rider first');await api(`/api/admin/ai/assignments/${encodeURIComponent(residentId)}`,{method:'PUT',body:JSON.stringify({riderId})});toast('Resident assigned (manual override)');await loadAiOperations();};
+    document.getElementById('syncAiAssignments').onclick=async()=>{const {data}=await api('/api/admin/ai/assignments/sync',{method:'POST'});toast(`Synced: ${data.assigned} auto-assigned, ${data.preservedManual} manual preserved`);await loadAiOperations();};
+    document.getElementById('aiStreetRiderSelect').onchange=()=>loadAiStreets().catch(e=>toast(e.message));
+    document.getElementById('aiZoneRiderSelect').onchange=()=>loadAiZones().catch(e=>toast(e.message));
+    document.getElementById('aiZoneType').onchange=()=>{const isBox=document.getElementById('aiZoneType').value==='box';document.getElementById('aiZoneBoxFields').classList.toggle('hidden',!isBox);document.getElementById('aiZoneRadiusFields').classList.toggle('hidden',isBox);};
+    document.getElementById('addAiStreet').onclick=async()=>{const riderId=document.getElementById('aiStreetRiderSelect').value;const streetName=document.getElementById('aiStreetName').value.trim();const locality=document.getElementById('aiStreetLocality').value.trim();if(!riderId||!streetName)return toast('Choose a rider and enter a street');await api(`/api/admin/ai/riders/${encodeURIComponent(riderId)}/streets`,{method:'POST',body:JSON.stringify({streetName,locality})});document.getElementById('aiStreetName').value='';await loadAiStreets();};
+    document.getElementById('addAiZone').onclick=async()=>{const riderId=document.getElementById('aiZoneRiderSelect').value;const label=document.getElementById('aiZoneLabel').value.trim();const zoneType=document.getElementById('aiZoneType').value;if(!riderId)return toast('Choose a rider first');const payload={riderId,label,locality:label,zoneType};if(zoneType==='box'){payload.minLat=Number(document.getElementById('aiZoneMinLat').value);payload.maxLat=Number(document.getElementById('aiZoneMaxLat').value);payload.minLng=Number(document.getElementById('aiZoneMinLng').value);payload.maxLng=Number(document.getElementById('aiZoneMaxLng').value);}else{payload.centerLat=Number(document.getElementById('aiZoneCenterLat').value);payload.centerLng=Number(document.getElementById('aiZoneCenterLng').value);payload.radiusMeters=Number(document.getElementById('aiZoneRadiusMeters').value);}const {sync}=await api(`/api/admin/ai/riders/${encodeURIComponent(riderId)}/zones`,{method:'POST',body:JSON.stringify(payload)});document.getElementById('aiZoneLabel').value='';toast(`Zone saved (${sync?.assigned??0} auto-assigned)`);await loadAiOperations();};
+
+    let overviewRefresh = null;
+    async function refreshActivePageWhenActive() {
+      if (!token() || document.hidden || document.getElementById('adminView').classList.contains('hidden') ||
+          !document.getElementById('residentModal').classList.contains('hidden') || overviewRefresh || activeAdminPage === 'otp') return;
+      const refresh = activeAdminPage === 'residents' ? loadResidentsPage : loadOverview;
+      overviewRefresh = refresh().catch(() => {}).finally(() => { overviewRefresh = null; });
+      return overviewRefresh;
+    }
+    window.addEventListener('focus', refreshActivePageWhenActive);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshActivePageWhenActive(); });
+    setInterval(refreshActivePageWhenActive, 20000);
+
+    let residentSearchTimer;
+    async function loadResidentsPage() {
+      if (activeAdminPage !== 'residents') return;
+      const loading = document.getElementById('residentsLoading');
+      const errorBox = document.getElementById('residentsError');
+      errorBox.classList.add('hidden');
+      document.getElementById('retryResidents').classList.add('hidden');
+      loading.classList.remove('hidden');
+      try {
+        const query = new URLSearchParams({ page: String(residentPage), limit: '50' });
+        const search = document.getElementById('residentSearch').value.trim();
+        if (search) query.set('search', search);
+        const data = await api(`/api/admin/residents?${query.toString()}`);
+        renderResidents(data.residents || []);
+        document.getElementById('residentCount').textContent = data.residentCount;
+        document.getElementById('residentPage').textContent = `Page ${residentPage} · ${data.residentCount} total`;
+        document.getElementById('previousResidents').disabled = residentPage <= 1;
+        document.getElementById('nextResidents').disabled = (data.residents || []).length < 50;
+      } catch (error) {
+        errorBox.textContent = error.message === 'Route not found'
+          ? 'The residents API is not available in the running backend. Restart it with “npm start”, then retry.'
+          : `Could not load residents: ${error.message}`;
+        errorBox.classList.remove('hidden');
+        document.getElementById('retryResidents').classList.remove('hidden');
+        throw error;
+      } finally {
+        loading.classList.add('hidden');
+      }
+    }
+    document.getElementById('retryResidents').onclick = () => loadResidentsPage().catch((error) => toast(error.message));
+    document.getElementById('previousResidents').onclick = () => {
+      if (residentPage <= 1) return;
+      residentPage -= 1;
+      loadResidentsPage().catch((error) => toast(error.message));
+    };
+    document.getElementById('nextResidents').onclick = () => {
+      residentPage += 1;
+      loadResidentsPage().catch((error) => toast(error.message));
+    };
+    document.getElementById('residentSearch').addEventListener('input', () => {
+      clearTimeout(residentSearchTimer);
+      residentSearchTimer = setTimeout(() => {
+        residentPage = 1;
+        loadResidentsPage().catch((error) => toast(error.message));
+      }, 250);
+    });
+
+    function renderRiders(riders) {
+      document.getElementById('riderCount').textContent = riders.length;
+      const el = document.getElementById('ridersList');
+      const details = window._riderDetails || [];
+      el.innerHTML = riders.map((id) => {
+        const rider = details.find(item => item.id === id) || {};
+        const presence = rider.presence || {};
+        const devices = presence.devices || (presence.installationId ? [{
+          installationId: presence.installationId, token: presence.fcmToken,
+          registered: presence.registered, status: presence.status,
+          statusCode: presence.lastPingError, lastAppSeenAt: presence.lastAppSeenAt,
+        }] : []);
+        const devicesMarkup = devices.length ? devices.map((device, index) => {
+          const id = device.installationId;
+          const statusText = device.status === 'invalid_token'
+            ? (device.statusCode === 'messaging/registration-token-not-registered'
+              ? 'Unregistered by FCM · possibly uninstalled or expired'
+              : 'FCM rejected token')
+            : device.status === 'acknowledged' ? 'App acknowledged'
+            : device.status === 'no_response' ? 'No response (inconclusive)'
+            : device.status === 'send_failed' ? 'Push send failed'
+            : device.statusCode === 'removed_by_admin' || device.statusCode === 'removed_by_logout' ? 'Token unregistered'
+            : device.registered ? 'Registered · not checked' : 'No active token';
+          const isRegistered = Boolean(device.registered);
+          const canRemove = isRegistered || device.status === 'invalid_token';
+          return `<div class="rider-device">
+            <div class="rider-device-info"><strong>Device ${index + 1} · ${escapeHtml(device.platform || 'mobile')}${device.appVersion ? ` · v${escapeHtml(device.appVersion)}` : ''}</strong>
+              <span>${escapeHtml(statusText)}${device.statusCode ? ` · ${escapeHtml(device.statusCode)}` : ''}</span>
+              <code>${escapeHtml(device.token || '(token not registered)')}</code>
+              <small>Installation: ${escapeHtml(id || 'unknown')}${device.lastAppSeenAt ? ` · Last seen ${escapeHtml(new Date(device.lastAppSeenAt).toLocaleString())}` : ''}</small>
+            </div>
+            <div class="rider-device-actions">
+              <button class="btn btn-success btn-sm" data-rider-action="ping" data-rider-id="${escapeHtml(rider.id || id)}" data-installation-id="${escapeHtml(id)}" ${isRegistered ? '' : 'disabled'}>Send silent ping</button>
+              ${canRemove ? `<button class="btn btn-danger btn-sm" data-rider-action="remove-token" data-rider-id="${escapeHtml(rider.id || id)}" data-installation-id="${escapeHtml(id)}">Remove token</button>` : ''}
+            </div>
+          </div>`;
+        }).join('') : '<p class="muted">No rider app installation has registered yet.</p>';
+        return `
+          <div class="rider-pill">
+            <div class="rider-main">
+              <strong>🚛 ${escapeHtml(id)} · ${escapeHtml(rider.name || 'Unnamed rider')}</strong>
+              <span>${escapeHtml(rider.phone_number || 'No phone')} · ${escapeHtml(rider.vehicle_number || 'No vehicle')}</span>
+            </div>
+            <div class="rider-actions">
+              <button class="btn btn-secondary btn-sm" data-rider-action="events" data-rider-id="${escapeHtml(id)}">Activity</button>
+              <button class="btn btn-secondary btn-sm" data-rider-action="edit" data-rider-id="${escapeHtml(id)}">Edit</button>
+              <button class="btn btn-danger btn-sm" data-rider-action="remove" data-rider-id="${escapeHtml(id)}">Remove</button>
+            </div>
+            ${devices.length ? `<details class="rider-devices" data-rider-installations="${escapeHtml(id)}" ${expandedRiderInstallations.has(id) ? 'open' : ''}><summary>App installations <span>${devices.length}</span></summary><div class="rider-devices-list">${devicesMarkup}</div></details>` : ''}
+          </div>`;
+      }).join('') || '<p class="muted">No riders configured</p>';
+      el.querySelectorAll('[data-rider-action]').forEach(button => {
+        button.onclick = () => {
+          const id = button.dataset.riderId;
+          if (button.dataset.riderAction === 'ping') sendRiderPing(id, button, button.dataset.installationId).catch(error => toast(error.message));
+          if (button.dataset.riderAction === 'remove-token') removeRiderToken(id, button).catch(error => toast(error.message));
+          if (button.dataset.riderAction === 'events') openRiderActivity(id).catch(error => toast(error.message));
+          if (button.dataset.riderAction === 'edit') editRider(id);
+          if (button.dataset.riderAction === 'remove') removeRider(id).catch(error => toast(error.message));
+        };
+      });
+      el.querySelectorAll('[data-rider-installations]').forEach(details => {
+        details.addEventListener('toggle', () => {
+          if (details.open) expandedRiderInstallations.add(details.dataset.riderInstallations);
+          else expandedRiderInstallations.delete(details.dataset.riderInstallations);
+        });
+      });
+    }
+
+    async function sendRiderPing(id, button, installationId) {
+      button.disabled = true;
+      const original = button.textContent;
+      button.textContent = 'Checking…';
+      try {
+        const sent = await api(`/api/admin/riders/${encodeURIComponent(id)}/silent-ping`, {
+          method: 'POST', body: JSON.stringify({ installationId }),
+        });
+        if (!sent.success) {
+          if (sent.status === 'invalid_token') {
+            await loadOverview();
+            toast(sent.message || 'FCM says this token is unregistered. The app may be uninstalled or the token may have expired. Remove it from this rider row if appropriate.');
+          } else toast('Could not send ping.');
+        } else {
+          toast('Silent ping sent. Waiting up to 20 seconds for the app…');
+          const deadline = Date.now() + 22000;
+          let presence;
+          while (Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 1500));
+            presence = (await api(`/api/admin/riders/${encodeURIComponent(id)}/presence?installationId=${encodeURIComponent(installationId)}`)).presence;
+            if (['acknowledged','no_response','invalid_token','send_failed'].includes(presence.status)) break;
+          }
+          await loadOverview();
+          if (presence?.status === 'acknowledged') toast('Rider app responded to the silent ping.');
+          else if (presence?.status === 'no_response') toast('No response. The phone may be offline, the app force-stopped, or the token stale; this does not prove uninstall.');
+        }
+      } finally {
+        if (button.isConnected) { button.disabled = false; button.textContent = original; }
+      }
+    }
+
+    async function removeRiderToken(id, button) {
+      const installationId = button.dataset.installationId;
+      if (!installationId) throw new Error('Could not identify this rider device. Refresh the page and try again.');
+      if (!confirm(`Remove the push token for rider ${id}? The app can register a fresh token the next time it opens.`)) return;
+      button.disabled = true;
+      try {
+        await api(`/api/admin/riders/${encodeURIComponent(id)}/device-token`, {
+          method: 'DELETE',
+          body: JSON.stringify({ installationId }),
+        });
+        await loadOverview();
+        toast('Rider push token removed from the backend.');
+      } finally {
+        if (button.isConnected) button.disabled = false;
+      }
+    }
+
+    async function openRiderActivity(id) {
+      const rider = (window._riderDetails || []).find(item => item.id === id) || {};
+      const modal = document.getElementById('riderActivityModal');
+      const list = document.getElementById('riderActivityList');
+      document.getElementById('riderActivityTitle').textContent = `${rider.name || 'Rider'} activity`;
+      document.getElementById('riderActivitySubtitle').textContent = `${id}${rider.phone_number ? ` · ${rider.phone_number}` : ''}`;
+      list.innerHTML = '<div class="rider-activity-empty">Loading rider activity…</div>';
+      modal.classList.remove('hidden');
+      document.getElementById('closeRiderActivityBtn').focus();
+      try {
+        const data = await api(`/api/admin/riders/${encodeURIComponent(id)}/events?limit=50`);
+        const labels = {
+          rider_login: 'Rider logged in',
+          rider_logout: 'Rider logged out',
+          started_location_tracking: 'Location sharing started',
+          stopped_location_tracking: 'Location sharing stopped',
+        };
+        list.innerHTML = data.events.length ? data.events.map(event => `
+          <article class="rider-activity-item">
+            <span class="rider-activity-dot" aria-hidden="true"></span>
+            <div><div class="rider-activity-title">${escapeHtml(labels[event.event_type] || event.event_type.replaceAll('_', ' '))}</div>
+            <time class="rider-activity-time" datetime="${escapeHtml(event.created_at)}">${escapeHtml(new Date(event.created_at).toLocaleString())}</time></div>
+          </article>`).join('') : '<div class="rider-activity-empty">No activity recorded for this rider yet.</div>';
+      } catch (error) {
+        list.innerHTML = `<div class="rider-activity-empty">Could not load activity: ${escapeHtml(error.message)}</div>`;
+        throw error;
+      }
+    }
+
+    function closeRiderActivity() {
+      document.getElementById('riderActivityModal').classList.add('hidden');
+    }
+    document.getElementById('closeRiderActivityBtn').onclick = closeRiderActivity;
+    document.getElementById('riderActivityModal').addEventListener('click', event => {
+      if (event.target.id === 'riderActivityModal') closeRiderActivity();
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !document.getElementById('riderActivityModal').classList.contains('hidden')) closeRiderActivity();
+    });
+
+    function renderResidents(residents) {
+      const el = document.getElementById('residentsList');
+      const tokenDetails = (label, tokens=[], residentId=null, channel='app') => tokens.length ? `
+        <button class="btn btn-secondary btn-sm" type="button" data-resident-action="view-devices" data-resident-id="${escapeHtml(residentId)}" data-device-channel="${escapeHtml(channel)}">View ${escapeHtml(label)} (${tokens.length})</button>` : '';
+      const rows = residents.map((r) => {
+        const on = r.communicationsEnabled !== false;
+        const nativePushOn = ['push', 'both'].includes(r.notificationPreference);
+        const webPushOn = window._webPushEnabled && (r.webPushDevices || 0) > 0;
+        const serviceActive = window._globalAlertsEnabled === true;
+        const callState = !r.webCallsEnabled ? 'OFF' : serviceActive ? 'ON' : 'PAUSED globally';
+        return `
+          <tr>
+            <td>
+              <div class="resident-name">${escapeHtml(r.name || 'Unnamed resident')}</div>
+              <a class="resident-phone" href="tel:${escapeHtml(r.phoneNumber || '')}">${escapeHtml(r.phoneNumber || 'No phone number')}</a>
+              <span class="resident-cell-meta">${r.activeDevices || 0} signed-in device(s)</span>
+            </td>
+            <td>
+              <span>${escapeHtml([r.address, r.street, r.lane, r.locality, r.pincode].filter(Boolean).join(', ') || 'Location not set')}</span>
+              ${r.latitude != null && r.longitude != null ? `<span class="resident-cell-meta">${escapeHtml(r.latitude)}, ${escapeHtml(r.longitude)}</span>` : ''}
+            </td>
+            <td>
+              <div class="resident-alerts">
+                <span class="chip ${on ? 'on' : 'off'}">Alerts ${on ? 'ON' : 'OFF'}</span>
+                <span class="chip ${nativePushOn ? 'on' : 'off'}">App push ${nativePushOn ? 'ON' : 'OFF'}</span>
+                <span class="chip ${callState === 'ON' ? 'on' : 'off'}">Calls ${escapeHtml(callState)}</span>
+                ${window._webPushEnabled ? `<span class="chip ${webPushOn ? 'on' : 'off'}">Web push ${webPushOn ? 'ON' : 'OFF'} · ${r.webPushDevices || 0}/${r.webPushBrowsers || 0}</span>${tokenDetails('web push devices', r.webPushTokens || [], r.id, 'web')}` : ''}
+                <span class="resident-cell-meta">${r.pushDevices || 0} app push device(s)</span>
+                ${tokenDetails('app push devices', r.mobilePushTokens || [], r.id, 'app')}
+              </div>
+            </td>
+            <td>
+              <div class="resident-actions">
+                <button class="btn btn-secondary btn-sm" type="button" data-resident-action="edit" data-resident-id="${escapeHtml(r.id)}">Edit</button>
+                <details class="resident-action-menu">
+                  <summary>More</summary>
+                  <div class="resident-action-popover">
+                    <button class="btn btn-warning btn-sm" type="button" data-resident-action="toggle" data-enabled="${!on}" data-resident-id="${escapeHtml(r.id)}">${on ? 'Disable alerts' : 'Enable alerts'}</button>
+                    ${window._webPushEnabled ? `<button class="btn btn-success btn-sm" type="button" data-resident-action="test-web-push" data-resident-id="${escapeHtml(r.id)}">Test web push</button>` : ''}
+                    <button class="btn btn-success btn-sm" type="button" data-resident-action="test-call" data-resident-id="${escapeHtml(r.id)}">Test call</button>
+                    <button class="btn btn-danger btn-sm" type="button" data-resident-action="delete" data-resident-id="${escapeHtml(r.id)}">Delete resident</button>
+                  </div>
+                </details>
+              </div>
+            </td>
+          </tr>`;
+      }).join('');
+      el.innerHTML = rows
+        ? `<div class="resident-table-wrap"><table class="resident-table"><thead><tr><th>Resident</th><th>Collection point</th><th>Communication status</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : '<div class="resident-empty">No residents found. Try another search or add a resident.</div>';
+      window._residents = residents;
+
+      el.querySelectorAll('[data-resident-action]').forEach((button) => {
+        button.onclick = () => {
+          const id = button.dataset.residentId;
+          const action = button.dataset.residentAction;
+          const menu = button.closest('.resident-action-menu');
+          if (menu) menu.open = false;
+          const run = {
+            edit: () => editResident(id),
+            toggle: () => toggleComms(id, button.dataset.enabled === 'true'),
+            'test-push': () => testPush(id),
+            'view-devices': () => openResidentDevices(id, button.dataset.deviceChannel),
+            'test-web-push': () => testWebPush(id),
+            'test-call': () => testCall(id),
+            delete: () => deleteResident(id),
+          }[action];
+          Promise.resolve().then(run).catch((error) => toast(error.message));
+        };
+      });
+    }
+
+    function openResidentDevices(id, channel = 'app') {
+      const resident = (window._residents || []).find(item => item.id === id);
+      if (!resident) return;
+      const isWeb = channel === 'web';
+      const devices = isWeb ? (resident.webPushTokens || []) : (resident.mobilePushTokens || []);
+      const modal = document.getElementById('residentDevicesModal');
+      document.getElementById('residentDevicesTitle').textContent = isWeb ? 'Web push devices' : 'App push devices';
+      document.getElementById('residentDevicesSubtitle').textContent = `${resident.name || 'Resident'} · ${resident.phoneNumber || 'No phone number'}`;
+      document.getElementById('residentDevicesList').innerHTML = devices.length ? devices.map((device, index) => `
+        <article class="resident-device-card">
+          <div class="resident-device-heading"><span>Device ${index + 1} · ${escapeHtml(device.enabled ? 'Push enabled' : 'Push disabled')}</span><span>${escapeHtml(device.installationId || 'Installation ID unavailable')}</span></div>
+          <code>${escapeHtml(device.token || 'No push token registered')}</code>
+          ${!isWeb && device.enabled && device.token ? `<div class="actions"><button class="btn btn-primary btn-sm" type="button" data-device-test-resident="${escapeHtml(id)}" data-device-test-installation="${escapeHtml(device.installationId)}">Send test push to this device</button></div>` : ''}
+        </article>`).join('') : '<p class="resident-empty">No registered devices.</p>';
+      modal.classList.remove('hidden');
+      document.getElementById('closeResidentDevicesBtn').focus();
+    }
+
+    document.getElementById('closeResidentDevicesBtn').onclick = () => document.getElementById('residentDevicesModal').classList.add('hidden');
+    document.getElementById('residentDevicesModal').addEventListener('click', event => {
+      if (event.target.id === 'residentDevicesModal') event.currentTarget.classList.add('hidden');
+      const button = event.target.closest('[data-device-test-resident]');
+      if (button) testPush(button.dataset.deviceTestResident, button.dataset.deviceTestInstallation).catch(error => toast(error.message));
+    });
+
+    async function saveSettings() {
+      const res = await api('/api/admin/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          proximityThreshold: parseInt(document.getElementById('proximityThreshold').value, 10),
+          communicationsComputingEnabled: document.getElementById('communicationsComputing').checked,
+          isTrackingEnabled: document.getElementById('isTrackingEnabled').checked,
+        }),
+      });
+      document.getElementById('communicationsComputing').checked = res.settings.communicationsComputingEnabled;
+      document.getElementById('isTrackingEnabled').checked = res.settings.isTrackingEnabled;
+      document.getElementById('trackingState').textContent = res.settings.isTrackingEnabled ? 'Enabled' : 'Paused';
+      toast('Settings saved');
+    }
+
+    async function addRider() {
+      const driverId = document.getElementById('newRiderId').value.trim();
+      if (!driverId) return;
+      const data = await api('/api/admin/riders', { method: 'POST', body: JSON.stringify({ driverId, name:document.getElementById('newRiderName').value, phoneNumber:document.getElementById('newRiderPhone').value,vehicleNumber:document.getElementById('newRiderVehicle').value }) });
+      document.getElementById('newRiderId').value = '';
+      await loadOverview();
+      toast('Rider added');
+    }
+
+    async function editRider(id) {
+      const rider=(window._riderDetails||[]).find(r=>r.id===id)||{};
+      document.getElementById('editRiderId').value = id;
+      document.getElementById('editRiderName').value = rider.name || '';
+      document.getElementById('editRiderPhone').value = rider.phone_number || '';
+      document.getElementById('editRiderVehicle').value = rider.vehicle_number || '';
+      document.getElementById('editRiderEnabled').checked = rider.enabled !== false;
+      document.getElementById('riderEditModal').classList.remove('hidden');
+      document.getElementById('editRiderName').focus();
+    }
+    function closeRiderEdit() { document.getElementById('riderEditModal').classList.add('hidden'); }
+    document.getElementById('closeRiderEditBtn').onclick = closeRiderEdit;
+    document.getElementById('cancelRiderEditBtn').onclick = closeRiderEdit;
+    document.getElementById('riderEditModal').addEventListener('click', event => { if (event.target.id === 'riderEditModal') closeRiderEdit(); });
+    document.getElementById('saveRiderBtn').onclick = async () => {
+      const id = document.getElementById('editRiderId').value;
+      const button = document.getElementById('saveRiderBtn');
+      button.disabled = true;
+      try {
+        await api(`/api/admin/riders/${encodeURIComponent(id)}`, { method:'PUT', body:JSON.stringify({
+          name:document.getElementById('editRiderName').value.trim(),
+          phoneNumber:document.getElementById('editRiderPhone').value.trim(),
+          vehicleNumber:document.getElementById('editRiderVehicle').value.trim(),
+          enabled:document.getElementById('editRiderEnabled').checked,
+        }) });
+        closeRiderEdit();
+        await loadOverview();
+        toast('Rider details updated');
+      } catch (error) { toast(error.message); }
+      finally { button.disabled = false; }
+    };
+    async function removeRider(id) {
+      if (!confirm(`Remove rider ${id}?`)) return;
+      const data = await api(`/api/admin/riders/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await loadOverview();
+      toast('Rider removed');
+    }
+
+    function openResidentModal(resident = null) {
+      document.getElementById('residentModal').classList.remove('hidden');
+      document.getElementById('residentModalTitle').textContent = resident ? 'Edit resident' : 'Add resident';
+      document.getElementById('editResidentId').value = resident?.id || '';
+      document.getElementById('resName').value = resident?.name || '';
+      document.getElementById('resPhone').value = resident?.phoneNumber || '';
+
+      document.getElementById('resPreference').value = resident?.notificationPreference || 'push';
+      document.getElementById('resAddress').value = resident?.address || '';
+      document.getElementById('resLat').value = resident?.latitude ?? 12.930661;
+      document.getElementById('resLng').value = resident?.longitude ?? 77.606566;
+
+      document.getElementById('resLocality').value = resident?.locality || '';
+      document.getElementById('resStreet').value = resident?.street || '';
+      document.getElementById('resLane').value = resident?.lane || '';
+      document.getElementById('resPincode').value = resident?.pincode || '';
+      document.getElementById('resComms').checked = resident?.communicationsEnabled !== false;
+      document.getElementById('webPushSettings').hidden = !window._webPushEnabled;
+      const webTokens = resident?.webPushTokens || [];
+      const webPushEnabled = (resident?.webPushDevices || 0) > 0;
+      const webPushToggle = document.getElementById('resWebPush');
+      webPushToggle.checked = webPushEnabled;
+      webPushToggle.disabled = !webTokens.length && !webPushEnabled;
+      document.getElementById('resWebPushHelp').textContent = webTokens.length
+        ? `Applies to ${webTokens.length} registered web browser(s) and installed PWA(s).`
+        : 'No browser token is registered yet. The resident must enable web push once in the web/PWA app.';
+      setTimeout(initPinMap, 50);
+    }
+
+    function closeResidentModal() {
+      document.getElementById('residentModal').classList.add('hidden');
+      if (pinMap) { pinMap.remove(); pinMap = null; }
+    }
+
+    function initPinMap() {
+      if (pinMap) pinMap.remove();
+      const lat = parseFloat(document.getElementById('resLat').value) || 12.930661;
+      const lng = parseFloat(document.getElementById('resLng').value) || 77.606566;
+      pinMap = L.map('pinMap').setView([lat, lng], 17);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(pinMap);
+      pinMarker = L.marker([lat, lng], { draggable: true }).addTo(pinMap);
+      const sync = (ll) => {
+        document.getElementById('resLat').value = ll.lat.toFixed(6);
+        document.getElementById('resLng').value = ll.lng.toFixed(6);
+      };
+      pinMarker.on('dragend', () => sync(pinMarker.getLatLng()));
+      pinMap.on('click', (e) => { pinMarker.setLatLng(e.latlng); sync(e.latlng); });
+      setTimeout(() => pinMap.invalidateSize(), 100);
+    }
+
+    function editResident(id) {
+      const r = (window._residents || []).find((x) => x.id === id);
+      openResidentModal(r);
+    }
+
+    async function saveResident() {
+      const id = document.getElementById('editResidentId').value;
+      const body = {
+        name: document.getElementById('resName').value.trim(),
+        phoneNumber: document.getElementById('resPhone').value.trim(),
+        latitude: parseFloat(document.getElementById('resLat').value),
+        longitude: parseFloat(document.getElementById('resLng').value),
+        address: document.getElementById('resAddress').value.trim(),
+        notificationPreference: document.getElementById('resPreference').value,
+
+        locality: document.getElementById('resLocality').value.trim(),
+        street: document.getElementById('resStreet').value.trim(),
+        lane: document.getElementById('resLane').value.trim(),
+        pincode: document.getElementById('resPincode').value.trim(),
+        communicationsEnabled: document.getElementById('resComms').checked,
+        ...(window._webPushEnabled ? { webPushEnabled: document.getElementById('resWebPush').checked } : {}),
+      };
+
+
+      if (id) {
+        await api(`/api/admin/residents/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) });
+      } else {
+        await api('/api/admin/residents', { method: 'POST', body: JSON.stringify(body) });
+      }
+      closeResidentModal();
+      await loadOverview();
+      if (activeAdminPage === 'residents') await loadResidentsPage();
+      toast('Resident saved');
+    }
+
+    async function deleteResident(id) {
+      if (!confirm('Delete this resident?')) return;
+      await api(`/api/admin/residents/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await loadOverview();
+      if (activeAdminPage === 'residents') await loadResidentsPage();
+      toast('Resident deleted');
+    }
+
+    async function toggleComms(id, enabled) {
+      await api(`/api/admin/residents/${encodeURIComponent(id)}/communications`, {
+        method: 'PATCH', body: JSON.stringify({ enabled }),
+      });
+      if (activeAdminPage === 'residents') await loadResidentsPage();
+      toast(enabled ? 'Communications enabled' : 'Communications disabled');
+    }
+
+    async function testPush(id, installationId) {
+      if (!installationId) return toast('Open app push tokens and select a specific device to test.');
+      const r = await api(`/api/admin/residents/${encodeURIComponent(id)}/test-push`, {
+        method: 'POST', body: JSON.stringify({ installationId }),
+      });
+      toast(r.success ? 'Test push sent to selected device' : (r.error?.message || 'Push failed'));
+    }
+
+    async function testWebPush(id) {
+      const r = await api(`/api/admin/residents/${encodeURIComponent(id)}/test-web-push`, { method: 'POST' });
+      toast(r.success
+        ? `Web push sent to ${r.sentCount} browser${r.sentCount === 1 ? '' : 's'}`
+        : (r.error?.message || 'Web push failed'));
+    }
+
+    async function testCall(id) {
+      const r = await api(`/api/admin/residents/${encodeURIComponent(id)}/test-call`, { method: 'POST' });
+      toast(r.success ? 'Test call initiated' : (r.error?.message || 'Call failed'));
+    }
+
+    function renderLogs(data) {
+      const list = document.getElementById('logsList');
+      const meta = document.getElementById('logsMeta');
+      const logs = data.logs || [];
+      const stats = data.stats || {};
+
+      meta.innerHTML = `
+        <span>${logs.length} shown</span>
+        <span>${stats.count || 0} stored</span>
+        <span>Retention: ${stats.retentionHours || 48} hours</span>
+        <span>Newest: ${stats.newestTimestamp ? new Date(stats.newestTimestamp).toLocaleString() : 'none'}</span>
+      `;
+
+      if (!logs.length) {
+        list.innerHTML = '<div class="log-row"><span></span><span></span><span class="log-message">No matching logs.</span></div>';
+        return;
+      }
+
+      list.innerHTML = logs.map((entry) => {
+        const time = new Date(entry.timestamp).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+        const level = escapeHtml(entry.level || 'log');
+        return `
+          <div class="log-row">
+            <span>${time}</span>
+            <span class="log-level ${level}">${level}</span>
+            <span class="log-message">${escapeHtml(entry.message)}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function loadLogs() {
+      const params = new URLSearchParams();
+      const level = document.getElementById('logLevel').value;
+      const search = document.getElementById('logSearch').value.trim();
+      if (level) params.set('level', level);
+      if (search) params.set('search', search);
+      params.set('limit', '500');
+      const data = await api(`/api/admin/logs?${params.toString()}`);
+      renderLogs(data);
+    }
+
+    function openLogs() {
+      document.getElementById('logsModal').classList.remove('hidden');
+      loadLogs().catch((e) => toast(e.message));
+      clearInterval(logsTimer);
+      logsTimer = setInterval(() => {
+        if (!document.getElementById('logsModal').classList.contains('hidden')) {
+          loadLogs().catch(() => {});
+        }
+      }, 5000);
+    }
+
+    function closeLogs() {
+      document.getElementById('logsModal').classList.add('hidden');
+      clearInterval(logsTimer);
+      logsTimer = null;
+    }
+
+    document.getElementById('loginBtn').onclick = login;
+    document.getElementById('loginPass').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
+    document.getElementById('logoutBtn').onclick = async () => {
+      await stopAiLive();
+      try { await api('/api/admin/logout', { method: 'POST' }); } catch (_) {}
+      clearToken(); showLogin();
+    };
+    document.getElementById('saveSettingsBtn').onclick = () => saveSettings().catch((e) => toast(e.message));
+    document.getElementById('addRiderBtn').onclick = () => addRider().catch((e) => toast(e.message));
+    document.getElementById('addResidentBtn').onclick = () => openResidentModal();
+    document.getElementById('saveResidentBtn').onclick = () => saveResident().catch((e) => toast(e.message));
+    document.getElementById('cancelResidentBtn').onclick = closeResidentModal;
+    document.getElementById('showLogsBtn').onclick = openLogs;
+    document.getElementById('closeLogsBtn').onclick = closeLogs;
+    document.getElementById('refreshLogsBtn').onclick = () => loadLogs().catch((e) => toast(e.message));
+    document.getElementById('clearLogSearchBtn').onclick = () => {
+      document.getElementById('logSearch').value = '';
+      document.getElementById('logLevel').value = '';
+      loadLogs().catch((e) => toast(e.message));
+    };
+    document.getElementById('logLevel').onchange = () => loadLogs().catch((e) => toast(e.message));
+    document.getElementById('logSearch').addEventListener('input', (() => {
+      let timer;
+      return () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => loadLogs().catch((e) => toast(e.message)), 250);
+      };
+    })());
+
+    (async function init() {
+      if (token()) {
+        showAdmin();
+        try { await loadAdminInitialData(); } catch (_) { clearToken(); showLogin(); }
+        return;
+      }
+      showLogin();
+    })();
+  </script>
+</body>
+</html>
