@@ -35,6 +35,84 @@ function formatMinutesAsTime(totalMinutes) {
   return `${hours12}:${String(minute).padStart(2, '0')} ${suffix}`;
 }
 
+function compactGeoText(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/\bsecond\b/g, '2nd')
+    .replace(/\bfirst\b/g, '1st')
+    .replace(/\bthird\b/g, '3rd')
+    .replace(/\bfourth\b/g, '4th')
+    .replace(/\bst\b/g, 'street')
+    .replace(/\brd\b/g, 'road')
+    .replace(/\bln\b/g, 'lane')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function splitStreetParts(text) {
+  return String(text || '')
+    .split(',')
+    .map((part) => compactGeoText(part))
+    .filter((part) => part.length >= 2);
+}
+
+function resolveAssignedStreet(streets, { streetId, streetName } = {}) {
+  const id = String(streetId || '').trim();
+  if (id) {
+    const byId = streets.find((s) => s.id === id);
+    if (byId) return byId;
+  }
+  const spokenCompact = compactGeoText(streetName || id);
+  if (!spokenCompact) return null;
+
+  let best = null;
+  let bestScore = 0;
+  for (const s of streets) {
+    const streetCompact = compactGeoText(s.street_name);
+    const locCompact = compactGeoText(s.locality);
+    const fullCompact = `${streetCompact}${locCompact}`;
+    let score = 0;
+    if (spokenCompact === streetCompact || spokenCompact === fullCompact) score = 100;
+    else if (streetCompact && (spokenCompact.includes(streetCompact) || streetCompact.includes(spokenCompact))) score = 70;
+    else {
+      const spokenParts = splitStreetParts(streetName || id);
+      const streetParts = splitStreetParts(`${s.street_name},${s.locality || ''}`);
+      const matched = streetParts.filter((p) => spokenParts.some((sp) => sp === p || sp.includes(p) || p.includes(sp)));
+      if (matched.length) score = matched.length * 25;
+    }
+    if (score > 0 && locCompact && spokenCompact.includes(locCompact)) score += 15;
+    if (score > bestScore) {
+      bestScore = score;
+      best = s;
+    }
+  }
+  return bestScore >= 25 ? best : null;
+}
+
+function residentMatchesStreet(resident, street) {
+  if (!resident || !street) return false;
+  const riderPrimaryParts = splitStreetParts(street.street_name);
+  const riderPrimary = riderPrimaryParts[0] || compactGeoText(street.street_name);
+  if (!riderPrimary) return false;
+
+  const residentFull = compactGeoText([resident.street, resident.lane, resident.locality, resident.address].filter(Boolean).join(' '));
+  const residentStreet = compactGeoText(resident.street);
+  const resLoc = compactGeoText(resident.locality);
+  const ridLoc = compactGeoText(street.locality);
+
+  if (residentStreet && (residentStreet === compactGeoText(street.street_name) || residentStreet === riderPrimary)) {
+    if (!resLoc || !ridLoc || residentFull.includes(ridLoc) || resLoc.includes(ridLoc) || ridLoc.includes(resLoc)) {
+      return true;
+    }
+    return false;
+  }
+
+  if (!residentFull.includes(riderPrimary)) return false;
+
+  const areaHints = [...riderPrimaryParts.slice(1), ...splitStreetParts(street.locality)].filter(Boolean);
+  if (!areaHints.length) return true;
+  return areaHints.some((hint) => residentFull.includes(hint));
+}
+
 async function assignedRider(residentId) {
   const row = await result(db().from('app_resident_rider_assignments')
     .select('rider_id,app_riders(id,name,vehicle_number)')
@@ -382,13 +460,12 @@ async function recordRouteIssue(riderId, input) {
     const assignments = await result(
       db()
         .from('app_resident_rider_assignments')
-        .select('resident_id,app_residents(id,name,street,locality,phone_number,communications_enabled,notification_preference,web_calls_enabled)')
+        .select('resident_id,app_residents(id,name,street,lane,locality,address,phone_number,communications_enabled,notification_preference,web_calls_enabled)')
         .eq('rider_id', riderId),
     );
-    const streetLower = street.street_name.trim().toLowerCase();
     const affected = (assignments || [])
       .map((a) => a.app_residents)
-      .filter((r) => r && String(r.street || '').trim().toLowerCase() === streetLower);
+      .filter((r) => residentMatchesStreet(r, street));
     if (affected.length) {
       const notificationService = require('./notificationService');
       const deliveries = await Promise.allSettled(
@@ -539,9 +616,8 @@ async function runTool(identity, role, riderId, name, args={}) {
       };
     }
     if(name==='prepareRouteIssue'){
-      const streetId=String(args.streetId||'');
       const streets=await riderStreets(riderId);
-      const street=streets.find(item=>item.id===streetId);
+      const street=resolveAssignedStreet(streets,{streetId:args.streetId,streetName:args.streetName});
       if(!street)throw Object.assign(new Error('That street is not assigned to your rider account'),{statusCode:403});
       const reason=String(args.reason||args.note||'').trim().slice(0,1000);
       if(reason.length<3)throw Object.assign(new Error('State the reason for skipping the street (at least 3 characters)'),{statusCode:400});
@@ -552,7 +628,7 @@ async function runTool(identity, role, riderId, name, args={}) {
         streetName:street.street_name,
         locality:street.locality||'',
         reason,
-        confirmation:await prepareConfirmation(identity,'rider','report_route_issue',{riderId,streetId,reason},summary),
+        confirmation:await prepareConfirmation(identity,'rider','report_route_issue',{riderId,streetId:street.id,reason},summary),
       };
     }
   }
@@ -705,4 +781,4 @@ async function getAdminAnalytics() {
   };
 }
 
-module.exports = { assignedRider, residentVehicleStatus, residentPredictedArrival, residentRequests, createRequest, riderStreets, pendingRequests, findNearbyPromptCandidate, recordCollection, recordRouteIssue, updateRiderRequestStatus, getAdminAnalytics, prepareConfirmation, runTool, confirm };
+module.exports = { assignedRider, residentVehicleStatus, residentPredictedArrival, residentRequests, createRequest, riderStreets, pendingRequests, findNearbyPromptCandidate, resolveAssignedStreet, residentMatchesStreet, recordCollection, recordRouteIssue, updateRiderRequestStatus, getAdminAnalytics, prepareConfirmation, runTool, confirm };

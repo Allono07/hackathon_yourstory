@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const { SUPABASE_URL, SUPABASE_SECRET_KEY } = require('../config/constants');
 const { db, phone, result } = require('../services/userStore');
 const { MOCK_OTP_TTL_MS, MOCK_OTP_PHONE_RATE_WINDOW_MINUTES, MOCK_OTP_PHONE_RATE_LIMIT } = require('../config/constants');
+const judgeDemo = require('../services/judgeDemoService');
 const mockEnabled = () => process.env.AUTH_MOCK_OTP_ENABLED === 'true';
 const clientTypes = new Set(['resident_web', 'resident_app', 'rider_app']);
 router.use(async (req, res) => {
@@ -11,6 +12,26 @@ router.use(async (req, res) => {
     const clientType = req.body?.clientType;
     const allowed = { '/otp':['POST'], '/otp/status':['POST'], '/verify':['POST'], '/token':['POST'], '/user':['GET'], '/logout':['POST'] };
     if (!allowed[path]?.includes(req.method)) return res.status(404).json({message:'Unknown auth endpoint'});
+    if (judgeDemo.isJudgeDemoEnabled() && ['/otp','/otp/status','/verify'].includes(path) && phone(req.body?.phone) === judgeDemo.JUDGE_PHONE) {
+      if (path === '/otp/status') {
+        return res.json({ active: true, challengeId: 'judge-demo-challenge', expiresInSeconds: 3600 });
+      }
+      if (path === '/otp') {
+        return res.json({ challengeId: 'judge-demo-challenge', expiresInSeconds: 3600, resendAvailableInSeconds: 60, reused: false, demo: true });
+      }
+      if (String(req.body?.token || '').trim() !== judgeDemo.JUDGE_OTP) {
+        return res.status(400).json({ message: 'Invalid or expired code' });
+      }
+      const user = await judgeDemo.getOrCreateJudgeAuthUser();
+      await judgeDemo.ensureJudgeDemoProvisioned(user).catch((err) => console.error('[Judge demo] provision warning:', err.message));
+      const session = await require('../services/mockSessionService').issue(user, { demo: true });
+      if (clientType === 'rider_app') {
+        await require('../services/riderOperationsService')
+          .recordEventForPhone(judgeDemo.JUDGE_PHONE, 'rider_login', { source: 'otp_verified', mode: 'judge_demo' })
+          .catch((error) => console.error('[Rider event] login not recorded:', error.message));
+      }
+      return res.json(session);
+    }
     if (mockEnabled() && ['/otp','/otp/status','/verify'].includes(path)) {
       const number = phone(req.body.phone);
       const suppliedClientId = String(req.body.clientId || '');
@@ -85,7 +106,7 @@ router.use(async (req, res) => {
       return res.json(session);
     }
     const mockSessions=require('../services/mockSessionService');
-    if(path==='/token' && String(req.body.refresh_token||'').startsWith('mock_'))return res.json(await mockSessions.refresh(req.body.refresh_token));
+    if(path==='/token' && (String(req.body.refresh_token||'').startsWith('mock_') || String(req.body.refresh_token||'').startsWith('judge_')))return res.json(await mockSessions.refresh(req.body.refresh_token));
     if(['/user','/logout'].includes(path)){
       const identity=await mockSessions.authenticate((req.headers.authorization||'').replace(/^Bearer /,''),path==='/logout');
       if(identity){

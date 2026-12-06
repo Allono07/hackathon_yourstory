@@ -1,6 +1,15 @@
-# driver_tracking_app
+# driver_tracking_app (TrashBuddy Rider)
 
-A new Flutter project.
+Flutter application for BBMP waste-collection riders with background location tracking, distance-sorted service requests, stationary dwell auto-prompts, and hands-free Gemini Live Voice Co-Pilot.
+
+## Judge Demo Account
+
+| Field | Value |
+| --- | --- |
+| **Phone Number** | `1234567890` (or `+911234567890`) |
+| **OTP Code** | `1122` |
+| **Rider ID** | `KA123` |
+| **Vehicle Number Plate** | `KA123` |
 
 ## Getting Started
 

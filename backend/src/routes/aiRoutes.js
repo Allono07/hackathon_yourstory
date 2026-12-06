@@ -21,7 +21,7 @@ const AI_TOOLS = [
   {name:'confirmPreparedAction',description:'Commit the prepared action only after the rider explicitly says yes to the spoken summary.',parameters:{type:'OBJECT',properties:{confirmationId:{type:'STRING'}},required:['confirmationId']}},
   {name:'cancelPreparedAction',description:'Cancel the prepared action if the rider declines or asks to cancel.',parameters:{type:'OBJECT',properties:{confirmationId:{type:'STRING'}},required:['confirmationId']}},
   {name:'getPredictedArrival',description:'Get the predicted arrival ETA from live vehicle speed/distance and historical collection completion times for the resident street.',parameters:{type:'OBJECT',properties:{},required:[]}},
-  {name:'prepareRouteIssue',description:'Prepare skipping or reporting a blockage/route issue on an assigned street and notifying residents on that street. Wait for explicit spoken confirmation before confirming.',parameters:{type:'OBJECT',properties:{streetId:{type:'STRING'},reason:{type:'STRING'}},required:['streetId','reason']}},
+  {name:'prepareRouteIssue',description:'Prepare skipping or reporting a blockage/route issue on an assigned street and notifying residents on that street. Wait for explicit spoken confirmation before confirming.',parameters:{type:'OBJECT',properties:{streetId:{type:'STRING'},streetName:{type:'STRING'},reason:{type:'STRING'}},required:['reason']}},
 ];
 
 function buildSetupForRole(model, role) {

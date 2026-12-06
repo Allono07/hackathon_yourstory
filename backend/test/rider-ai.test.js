@@ -411,6 +411,28 @@ test('prepareRouteIssue prepares confirmation and confirm records issue collecti
     assert.equal(committed.recorded, true);
     assert.equal(insertedEvent.status, 'issue');
     assert.equal(insertedEvent.note, 'Metro roadwork barricade');
+
+    // Normalized Indian street matching (e.g. "2nd cross, bharathilayout Sg palya")
+    const assignedStreets = [
+      { id: 'st-2nd', street_name: '2nd Cross, Bharathi Layout', locality: 'SG Palya' },
+      { id: 'st-1st', street_name: '1st Cross, Bharathi Layout', locality: 'SG Palya' },
+    ];
+    const resolved = ai.resolveAssignedStreet(assignedStreets, { streetName: '2nd cross, bharathilayout Sg palya' });
+    assert.equal(resolved?.id, 'st-2nd');
+    assert.equal(
+      ai.residentMatchesStreet(
+        { street: '2nd Cross', lane: 'Bharathi Layout', locality: 'SG Palya', address: '12, 2nd Cross' },
+        assignedStreets[0],
+      ),
+      true,
+    );
+    assert.equal(
+      ai.residentMatchesStreet(
+        { street: '1st Cross', lane: 'Bharathi Layout', locality: 'SG Palya', address: '4, 1st Cross' },
+        assignedStreets[0],
+      ),
+      false,
+    );
   } finally {
     client.from = origFrom;
   }

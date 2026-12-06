@@ -55,7 +55,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _verify() async {
-    if (!RegExp(r'^\d{6}$').hasMatch(_otp.text)) {
+    if (!RegExp(r'^\d{4,6}$').hasMatch(_otp.text)) {
       setState(() => _error = 'Enter your verification code.');
       return;
     }

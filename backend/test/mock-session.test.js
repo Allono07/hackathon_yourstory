@@ -56,3 +56,30 @@ test('modified signatures and disabled mock mode reject issued tokens',()=>{
  assert.throws(()=>service.decode(token.slice(0,-5)+'aaaaa'));
  process.env.AUTH_MOCK_OTP_ENABLED='false';assert.throws(()=>service.decode(token));
 });
+
+test('judge demo phone 1234567890 logs in with OTP 1122 even when mock mode is disabled',async()=>{
+ process.env.AUTH_MOCK_OTP_ENABLED='false';
+ const judgeUser={id:'99999999-9999-4999-8999-999999999999',phone:'911234567890',phone_confirmed_at:new Date().toISOString()};
+ const origRpc=client.rpc;
+ const origGetUser=client.auth.admin.getUserById;
+ const origCreateUser=client.auth.admin.createUser;
+ const origFrom=client.from;
+ client.rpc=async(name)=>{if(name==='app_auth_user_by_phone')return {data:judgeUser.id,error:null};return {data:null,error:null};};
+ client.auth.admin.getUserById=async()=>({data:{user:judgeUser},error:null});
+ client.auth.admin.createUser=async()=>({data:{user:judgeUser},error:null});
+ client.from=table=>{
+  if(table==='app_mock_sessions'||table==='app_mock_otp_requests')return origFrom(table);
+  return {select(){return this;},eq(){return this;},is(){return this;},limit(){return Promise.resolve({data:[{id:'demo-req'}],error:null});},upsert(){return Promise.resolve({data:[],error:null});},update(){return this;},maybeSingle(){return Promise.resolve({data:{id:'res-judge',auth_user_id:judgeUser.id},error:null});}};
+ };
+ try{
+  const otpRes=await call('/otp',{phone:'+911234567890',clientType:'rider_app'});
+  assert.equal(otpRes.code,200);assert.equal(otpRes.data.demo,true);
+  const badRes=await call('/verify',{phone:'+911234567890',token:'9999',clientType:'rider_app'});
+  assert.equal(badRes.code,400);
+  const okRes=await call('/verify',{phone:'+911234567890',token:'1122',clientType:'rider_app'});
+  assert.equal(okRes.code,200);
+  assert.equal((await service.authenticate(okRes.data.access_token)).user.id,judgeUser.id);
+ }finally{
+  client.rpc=origRpc;client.auth.admin.getUserById=origGetUser;client.auth.admin.createUser=origCreateUser;client.from=origFrom;
+ }
+});

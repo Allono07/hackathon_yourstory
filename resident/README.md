@@ -4,10 +4,9 @@ A Flutter application that receives Firebase Cloud Messaging (FCM) notifications
 
 ## Features
 
-### 🔐 Authentication
-- Simple login screen (username == password for demo)
-- Persistent login using SharedPreferences
-- Secure logout functionality
+### 🔐 Authentication (Judge Demo Access)
+- Phone + OTP login across Resident App and Web `/resident/`.
+- **Judge Demo Credentials:** Phone `1234567890` (or `+911234567890`), OTP `1122` (auto-linked to assigned Rider ID `KA123`, Vehicle Number Plate `KA123`, street `2nd Cross, Bharathi Layout, SG Palya`).
 
 ### 📍 Location Registration
 - GPS location fetching with permission handling
