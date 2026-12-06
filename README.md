@@ -21,7 +21,7 @@ TrashBuddy connects Bengaluru residents, BBMP collection vehicle riders, and cit
 - **Geo Auto-Assignment**: Polygon/radius zone matching in Supabase (`app_rider_zones`) with automatic resident-to-rider assignment and admin override protection.
 - **Interactive Simulation**: Live hosted simulation dashboard at [trashbuddy.in/simulationdashboard](https://www.trashbuddy.in/simulationdashboard/).
 
-## Judge Demo Accounts (For Hackathon Evaluation)
+## Demo Accounts 
 
 Use the credentials below to sign in on the **Resident App**, **Resident Web Dashboard (`/resident/`)**, or **Rider App** without needing an SMS OTP:
 
@@ -33,7 +33,7 @@ Use the credentials below to sign in on the **Resident App**, **Resident Web Das
 | **Vehicle Number Plate** | `KA123` | `KA123` |
 | **Demo Street / Locality** | `2nd Cross, Bharathi Layout, SG Palya` | `2nd Cross, Bharathi Layout, SG Palya` |
 
-*(Backend auto-provisions the Resident profile, Rider `KA123`, assigned streets, and a sample open request on first verification; `supabase/judge_demo_account.sql` also seeds it directly if desired.)*
+*(Backend auto-provisions the Resident profile, Rider `KA123`, assigned streets, and a sample open request on first verification; )*
 
 ## Quick Start
 
