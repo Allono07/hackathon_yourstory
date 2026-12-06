@@ -1,0 +1,99 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#195c20"><meta name="application-name" content="TrashBuddy Resident"><meta name="description" content="Track BBMP garbage collection vehicles live, see when a collection vehicle is nearby, and get automated call alerts from TrashBuddy."><meta name="robots" content="index,follow"><link rel="canonical" href="https://beta.trashbuddy.in/resident/"><meta property="og:type" content="website"><meta property="og:site_name" content="TrashBuddy"><meta property="og:title" content="Track BBMP Garbage Collection Vehicles Live | TrashBuddy"><meta property="og:description" content="Track nearby BBMP collection vehicles live and get automated call alerts when a vehicle approaches your collection point."><meta property="og:url" content="https://beta.trashbuddy.in/resident/"><meta property="og:image" content="https://beta.trashbuddy.in/resident/mascot.png"><meta property="og:image:alt" content="TrashBuddy resident collection tracking"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="Track BBMP Garbage Collection Vehicles Live | TrashBuddy"><meta name="twitter:description" content="See nearby BBMP collection vehicles live and get automated call alerts with TrashBuddy."><meta name="twitter:image" content="https://beta.trashbuddy.in/resident/mascot.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="TrashBuddy"><link rel="manifest" href="/resident/manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="/resident/icons/icon-192.png?v=2"><link rel="apple-touch-icon" href="/resident/icons/icon-192.png?v=2"><title>Track BBMP Collection Vehicles Live | TrashBuddy</title><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.3.0/dist/maplibre-gl.css"><script type="importmap">{"imports":{"leaflet":"https://unpkg.com/leaflet@1.9.4/dist/leaflet-src.esm.js","maplibre-gl":"https://unpkg.com/maplibre-gl@6.3.0/dist/maplibre-gl.mjs"}}</script><link rel="stylesheet" href="style.css"></head><body>
+<main id="app"><header><a href="#home" class="brand">TRASHBUDDY</a><button id="profileNav" class="icon-button" aria-label="Profile settings" title="Profile settings" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 22v-3a8 8 0 0 1 16 0v3"/></svg></button><button id="settingsBack" class="icon-button" aria-label="Back to home" title="Back to home" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7M7 12h14"/></svg></button><button id="installApp" class="install-button" type="button" aria-label="Install TrashBuddy" title="Install TrashBuddy" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4M4 17v3h16v-3"/></svg></button><button id="headerAiBtn" class="header-ai-button" type="button" aria-label="Talk to TrashBuddy AI" title="Talk to TrashBuddy AI" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 9.8 8.7 4 11l5.8 2.3L12 19l2.2-5.7L20 11l-5.8-2.3L12 3Z"/><path d="M19 3v3m-1.5-1.5H20.5M5 17v3m-1.5-1.5H6.5"/></svg><span>AI</span></button><button id="headerLogout" class="icon-button" aria-label="Sign out" title="Sign out" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H3v18h6M8 12h13m-5-5 5 5-5 5"/></svg></button></header>
+<nav class="desktop-nav" aria-label="Account navigation"><p>RESIDENT ACCOUNT</p><button id="dashboardNav" class="secondary">⌂ &nbsp; Overview</button><button id="trackingNav" class="secondary">◎ &nbsp; Track location</button><button id="aiNav" class="secondary">✦ &nbsp; Talk to TrashBuddy</button><button id="reportsNav" class="secondary">≡ &nbsp; My reports</button><button id="accountNav" class="secondary">⚙ &nbsp; Profile & settings</button><div class="nav-note">Your neighbourhood.<br>A cleaner tomorrow.</div></nav><section id="startup" class="startup" aria-live="polite"><img src="mascot.png" alt="" class="startup-mascot"><span class="startup-brand">TRASHBUDDY</span><div id="startupProgress" class="startup-progress" role="status"><span class="spinner" aria-hidden="true"></span><span id="startupStatus">Fetching your account...</span></div><button id="startupRetry" class="secondary" type="button" hidden>Try again</button></section><section id="login" hidden><div class="login-branding"><div class="login-brand-copy"><span>YOUR NEIGHBOURHOOD, CONNECTED</span><h2>A cleaner tomorrow<br>starts at home.</h2></div><img class="mascot" src="mascot.png" alt="Trash Buddy mascot"></div><div class="login-panel"><span class="login-eyebrow">RESIDENT ACCOUNT</span><h1>Welcome home</h1><p class="login-intro">Sign in to track collections and manage your alerts.</p><form id="phoneForm"><label>Mobile number<input id="phone" type="tel" autocomplete="tel-national" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" placeholder="10-digit mobile number" required></label><button>Send code</button></form><form id="otpForm" hidden><label>Verification code<input id="otp" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label><button id="verifyButton">Verify & continue</button><button type="button" class="secondary" id="changeNumber">Change number</button><button type="button" class="secondary" id="resend">Resend code</button></form><div id="loginProgress" role="status" aria-live="polite" hidden><span class="spinner" aria-hidden="true"></span><span>Verifying your number and loading your account…</span></div></div></section>
+<section id="home" hidden><div class="hero"><h1 id="greeting"></h1><img src="mascot.png" alt="Trash Buddy"></div><h2>Your Location</h2><div class="map-container"><div id="homeMap" class="map"></div><button type="button" id="homeRecenter" class="map-recenter" aria-label="Recenter on saved collection address" title="Show my saved collection address"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 10 12 3l9 7M5 9v12h5v-7h4v7h5V9"/></svg></button></div><button class="address secondary" id="address"></button><button id="liveButton" class="yellow">View BBMP vechicle live location</button><div class="alert-controls single-control" aria-label="Alert preferences"><label class="alert-icon-toggle" title="Automated calls"><input id="calls" type="checkbox" role="switch" aria-label="Automated calls"><span class="alert-glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16.5v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.4 19.4 0 0 1-6-6A19.8 19.8 0 0 1 1.1 3.8 2 2 0 0 1 3.1 1.5h3a2 2 0 0 1 2 1.7l.4 2.8a2 2 0 0 1-.6 1.7L6.5 9.1a16 16 0 0 0 6 6l1.4-1.4a2 2 0 0 1 1.7-.6l2.8.4a2 2 0 0 1 1.6 2Z"/></svg></span><span class="alert-switch" aria-hidden="true"></span></label><label class="alert-icon-toggle" title="Browser push notifications" hidden><input id="webPushHome" type="checkbox" role="switch" aria-label="Browser push notifications"><span class="alert-glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg></span><span class="alert-switch" aria-hidden="true"></span></label></div><div class="home-secondary-actions"><button id="homeAiBtn" type="button" class="ai-launcher"><span class="ai-launcher-icon" aria-hidden="true">✦</span><span><strong>Talk to TrashBuddy</strong><small>Voice vehicle check &amp; missed pickup</small></span></button><button id="homeReportsBtn" type="button" class="secondary home-reports-btn"><span class="home-reports-icon" aria-hidden="true">≡</span><span><strong>My reports</strong><small>Track missed pickup requests</small></span></button></div></section>
+<section id="profile" hidden>
+  <div id="profileMain">
+    <h1>Profile & settings</h1>
+    <div class="card"><label for="theme">Appearance</label><select id="theme"><option value="system">Use device theme</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
+    <div class="card profile-phone" id="profilePhoneCard" hidden><span>Phone number</span><strong id="profilePhone"></strong></div>
+    <div class="card" id="profilePushCard" hidden><label class="toggle"><span>Browser push alerts</span><input id="webPushProfile" type="checkbox" role="switch"></label><p>Allow this browser to show collection alerts, including when you are signed out.</p></div>
+    <div class="card" id="profileCallsCard"><label class="toggle"><span>☎ Automated calls</span><input id="profileCalls" type="checkbox" role="switch"></label><p>This call preference is shared across the website, PWA, and mobile app.</p></div><a id="supportButton" class="support-button" href="#support" aria-disabled="true"><span class="support-icon"><img src="/support.png" alt=""></span><span><strong>Need help?</strong><small>Chat with support on WhatsApp</small></span><span class="support-arrow" aria-hidden="true">›</span></a>
+    <div class="profile-section-heading"><span class="profile-eyebrow">ACCOUNT DETAILS</span><h2>Your collection point</h2><p>Keep your address and map pin up to date so collection alerts reach the right home.</p></div>
+    <div class="card location-summary"><div><strong>Saved location</strong><span id="profileAddressSummary">Add your collection point details.</span></div><button id="editLocation" type="button" class="secondary">Update location</button></div>
+    <div class="card location-summary"><div><strong>Service requests</strong><span>View missed collection reports and status updates.</span></div><button id="profileReportsBtn" type="button" class="secondary">My reports</button></div>
+    <button class="secondary" id="logout">Sign out</button>
+  </div>
+  <div id="locationEditor" hidden>
+    <div class="location-editor-heading"><button id="locationBack" type="button" class="icon-button secondary" aria-label="Back to profile settings" title="Back to profile settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7M7 12h14"/></svg></button><div><span class="profile-eyebrow">LOCATION SETTINGS</span><h2>Update collection point</h2><p>Enter your address and mark your home on the map.</p></div></div>
+    <form id="profileForm" class="profile-form">
+      <div class="card fields"><label>Name<input name="name" autocomplete="name" placeholder="Your full name" required maxlength="120"></label><label>House / building<input name="address" placeholder="House number or building" required maxlength="200"></label><label>Street<input name="street" placeholder="Street name" required maxlength="200"></label><label>Lane<input name="lane" placeholder="Lane or cross street" maxlength="200"></label><label>Locality<input name="locality" placeholder="Area or locality" required maxlength="200"></label><label>PIN code<input name="pincode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit PIN code" required></label></div>
+      <div class="collection-point-card"><div class="collection-point-copy"><h2>Map location</h2><p>Tap the map to fine-tune your saved collection point.</p></div><button type="button" id="locate" class="secondary">Use current location</button></div>
+      <div class="location-map-wrap" id="locationMapWrap"><div id="editMap" class="map"></div><div id="locationLoading" class="location-map-loading" role="status" aria-live="polite" hidden><span class="spinner" aria-hidden="true"></span><span>Finding your location…</span></div></div><button id="saveProfile" class="save-profile"><span>Save details</span><span class="button-spinner" aria-hidden="true" hidden></span></button>
+    </form>
+  </div>
+</section>
+<section id="live" hidden><h1>Track BBMP vehicle </h1><p id="connection" role="status">Connecting…</p><div class="map-container live-map-container"><div id="liveMap" class="map tall"></div><button type="button" id="recenter" class="map-recenter" aria-label="Recenter on saved collection address" title="Show my saved collection address"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 10 12 3l9 7M5 9v12h5v-7h4v7h5V9"/></svg></button></div><div id="riders"></div></section>
+<section id="ai" hidden>
+  <div class="ai-page-header">
+    <div>
+      <span class="profile-eyebrow">VOICE ASSISTANT</span>
+      <h1>Talk to TrashBuddy</h1>
+    </div>
+    <button id="aiViewReportsBtn" type="button" class="secondary ai-reports-link">My reports</button>
+  </div>
+  <div class="card ai-voice-card">
+    <div class="ai-voice-status">
+      <div id="aiOrb" class="ai-orb" data-state="idle" aria-hidden="true"><span>✦</span></div>
+      <div>
+        <strong id="aiStatusPill" class="ai-status-pill" role="status">Ready</strong>
+        <p id="aiStatusText">Tap Start voice assistant to check your assigned BBMP vehicle or report a missed collection in English, Kannada, or Hindi.</p>
+        <small id="aiLatency" class="ai-latency" hidden></small>
+      </div>
+    </div>
+    <div id="aiError" class="ai-error" role="alert" hidden></div>
+    <div class="ai-voice-actions">
+      <button id="aiToggleBtn" type="button">Start voice assistant</button>
+    </div>
+  </div>
+  <div id="aiConfirmCard" class="card ai-confirm-card" role="region" aria-labelledby="aiConfirmTitle" hidden>
+    <span class="ai-confirm-eyebrow" id="aiConfirmTitle">Confirm missed collection report</span>
+    <p id="aiConfirmSummary" class="ai-confirm-summary"></p>
+    <p class="ai-confirm-hint">Say “yes” to submit or “cancel”, or choose a button below.</p>
+    <div class="ai-confirm-actions">
+      <button id="aiConfirmYes" type="button">Confirm &amp; submit</button>
+      <button id="aiConfirmNo" type="button" class="secondary">Cancel</button>
+    </div>
+  </div>
+  <div id="aiVehicleCard" class="card ai-vehicle-card" hidden>
+    <div class="ai-vehicle-header">
+      <div>
+        <span class="profile-eyebrow">ASSIGNED VEHICLE</span>
+        <strong id="aiVehicleNumber">—</strong>
+      </div>
+      <span id="aiVehicleFresh" class="status-pill">—</span>
+    </div>
+    <p id="aiVehicleMeta" class="ai-vehicle-meta"></p>
+    <div id="aiVehicleMap" class="map ai-vehicle-map"></div>
+    <div class="ai-vehicle-actions">
+      <button id="aiOpenLiveBtn" type="button" class="secondary">Open full live map</button>
+    </div>
+  </div>
+  <div class="card ai-transcript-card">
+    <div class="ai-transcript-header">
+      <h2>Live conversation</h2>
+      <span class="ai-transcript-note">Barge-in supported</span>
+    </div>
+    <div id="aiTranscript" class="ai-transcript" aria-live="polite">
+      <p class="ai-transcript-empty">Your voice conversation with TrashBuddy will appear here.</p>
+    </div>
+  </div>
+</section>
+<section id="reports" hidden>
+  <div class="ai-page-header">
+    <div>
+      <span class="profile-eyebrow">SERVICE REQUESTS</span>
+      <h1>My reports</h1>
+    </div>
+    <button id="reportsRefresh" type="button" class="secondary ai-reports-link">Refresh</button>
+  </div>
+  <div id="reportsLoading" class="card reports-loading" role="status" hidden><span class="spinner" aria-hidden="true"></span><span>Loading your reports…</span></div>
+  <div id="reportsError" class="card ai-error" role="alert" hidden><p id="reportsErrorText"></p><button id="reportsRetry" type="button" class="secondary">Try again</button></div>
+  <div id="reportsEmpty" class="card reports-empty" hidden>
+    <strong>No reports submitted yet</strong>
+    <p>When you report a missed collection with TrashBuddy AI, you can track its status here.</p>
+    <button id="reportsAskAiBtn" type="button">Talk to TrashBuddy</button>
+  </div>
+  <div id="reportsList" class="reports-list"></div>
+</section>
+<p id="message" role="status" aria-live="polite"></p></main><dialog id="logoutDialog" aria-labelledby="logoutTitle" aria-describedby="logoutDescription"><form method="dialog"><div class="dialog-icon" aria-hidden="true">↪</div><h2 id="logoutTitle">Sign out?</h2><p id="logoutDescription">Your call alerts will stay enabled if you subscribed. You can turn them off on Home or in Profile.</p><p id="logoutError" role="alert"></p><div class="dialog-actions"><button id="cancelLogout" type="button" class="secondary">Cancel</button><button id="confirmLogout" type="button">Sign out</button></div><div id="logoutProgress" role="status" hidden><span class="spinner" aria-hidden="true"></span>Signing out…</div></form></dialog><dialog id="pwaHelp" aria-labelledby="pwaHelpTitle"><form method="dialog"><h2 id="pwaHelpTitle">Install TrashBuddy</h2><p>On Android or desktop, use your browser’s Install option. On iPhone or iPad, open Share in Safari and choose “Add to Home Screen.”</p><button id="closePwaHelp" type="button" class="secondary">Got it</button></form></dialog><script src="/socket.io/socket.io.js"></script><script type="module" src="app.js"></script></body></html>
