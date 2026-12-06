@@ -47,4 +47,18 @@ router.post(
   }),
 );
 
+router.post(
+  "/triage-photo",
+  asyncHandler(async (req, res) => {
+    const { imageBase64, mimeType, notes, simState } = req.body || {};
+    const data = await simAi.triageSimPhoto({
+      imageBase64,
+      mimeType,
+      notes,
+      simState,
+    });
+    res.json({ data });
+  }),
+);
+
 module.exports = router;

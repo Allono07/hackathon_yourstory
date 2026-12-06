@@ -1,4 +1,5 @@
 const geolib = require("geolib");
+const photoTriage = require("./photoTriageService");
 
 const GEMINI_TOKEN_URL =
   "https://generativelanguage.googleapis.com/v1beta/auth_tokens";
@@ -10,6 +11,12 @@ const SIM_TOOLS = {
     name: "getVehicleStatus",
     description:
       "Get the simulated resident's assigned rider, vehicle number, assignment mode, and live truck distance.",
+    parameters: { type: "OBJECT", properties: {}, required: [] },
+  },
+  getPredictedArrival: {
+    name: "getPredictedArrival",
+    description:
+      "Get predicted arrival ETA from simulated truck distance/speed and historical street arrival times.",
     parameters: { type: "OBJECT", properties: {}, required: [] },
   },
   getMyReports: {
@@ -68,6 +75,19 @@ const SIM_TOOLS = {
       required: ["requestId", "status"],
     },
   },
+  prepareRouteIssue: {
+    name: "prepareRouteIssue",
+    description:
+      "Prepare skipping or reporting a roadblock/route issue on an assigned simulated street and notifying residents. Wait for confirmation before calling confirmPreparedAction.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        streetId: { type: "STRING" },
+        reason: { type: "STRING" },
+      },
+      required: ["streetId", "reason"],
+    },
+  },
   confirmPreparedAction: {
     name: "confirmPreparedAction",
     description:
@@ -103,6 +123,7 @@ function declarationsForRole(role) {
   if (role === "resident") {
     return [
       SIM_TOOLS.getVehicleStatus,
+      SIM_TOOLS.getPredictedArrival,
       SIM_TOOLS.getMyReports,
       SIM_TOOLS.prepareMissedCollectionReport,
       SIM_TOOLS.confirmPreparedAction,
@@ -115,6 +136,7 @@ function declarationsForRole(role) {
       SIM_TOOLS.getPendingRequests,
       SIM_TOOLS.prepareCollectionStatusUpdate,
       SIM_TOOLS.prepareServiceRequestStatusUpdate,
+      SIM_TOOLS.prepareRouteIssue,
       SIM_TOOLS.confirmPreparedAction,
       SIM_TOOLS.cancelPreparedAction,
     ];
@@ -127,9 +149,9 @@ function instructionForRole(role) {
     return "You are TrashBuddy Admin Analytics Assistant on the live simulation dashboard. Speak concisely and use getAdminAnalytics to report user counts, resident counts, riders, geo-zone assignments, and service request metrics. State only tool-returned data.";
   }
   if (role === "rider") {
-    return "You are TrashBuddy, your Bengaluru collection rider assistant (simulation mode). Be concise for noisy streets and handle Kannada, Hindi, English, or code-switched speech. Use getAssignedRoute and getPendingRequests for facts. Before recording a collected street (prepareCollectionStatusUpdate) or updating a request to in_progress/resolved (prepareServiceRequestStatusUpdate), read back the exact summary and wait for clear confirmation before calling confirmPreparedAction.";
+    return "You are TrashBuddy, your Bengaluru collection rider assistant (simulation mode). Be concise for noisy streets and handle Kannada, Hindi, English, or code-switched speech. Use getAssignedRoute and getPendingRequests (sorted nearest-first) for facts. Before recording a collected street (prepareCollectionStatusUpdate), skipping a blocked street (prepareRouteIssue), or updating a request to in_progress/resolved (prepareServiceRequestStatusUpdate), read back the exact summary and wait for clear confirmation before calling confirmPreparedAction.";
   }
-  return "You are TrashBuddy, your Bengaluru BBMP collection vehicle tracking assistant (simulation mode). Speak warmly and concisely in Kannada, Hindi, English, or code-switched speech. Use getVehicleStatus and getMyReports for facts. For a missed pickup report, call prepareMissedCollectionReport, read the summary aloud, and wait for clear confirmation before calling confirmPreparedAction.";
+  return "You are TrashBuddy, your Bengaluru BBMP collection vehicle tracking assistant (simulation mode). Speak warmly and concisely in Kannada, Hindi, English, or code-switched speech. Use getVehicleStatus, getPredictedArrival, and getMyReports for facts. For a missed pickup report, call prepareMissedCollectionReport, read the summary aloud, and wait for clear confirmation before calling confirmPreparedAction.";
 }
 
 function buildSimSetup(model, role) {
@@ -285,6 +307,35 @@ function executeSimTool(role, name, args = {}, state, mutations = []) {
     };
   }
 
+  if (name === "getPredictedArrival") {
+    const d = geolib.getDistance(
+      { latitude: state.home[0], longitude: state.home[1] },
+      { latitude: state.truck[0], longitude: state.truck[1] },
+    );
+    const speedKmh = state.online ? 16 : null;
+    const estimatedMinutes = state.online
+      ? (state.arrived || d <= 40 ? 1 : Math.max(1, Math.round(d / (16 / 3.6) / 60)))
+      : null;
+    const vehicle = state.assignedVehicleNumber || "Assigned vehicle";
+    return {
+      assigned: Boolean(state.assignedRiderId),
+      online: state.online,
+      distanceMeters: state.online ? d : null,
+      speedKmh,
+      estimatedMinutes,
+      historicalWindow: {
+        sampleCount: 12,
+        scope: "street",
+        label: "8:15 AM – 8:35 AM",
+      },
+      summary: !state.assignedRiderId
+        ? "Your location is outside active rider zones."
+        : state.online
+          ? `${vehicle} is ${d} m away (~${estimatedMinutes} min at ~16 km/h). Typical window: 8:15 AM – 8:35 AM.`
+          : `${vehicle} is currently offline. Typical window: 8:15 AM – 8:35 AM.`,
+    };
+  }
+
   if (name === "getMyReports") {
     return { count: state.serviceRequests.length, requests: state.serviceRequests };
   }
@@ -317,11 +368,22 @@ function executeSimTool(role, name, args = {}, state, mutations = []) {
 
   if (name === "getPendingRequests") {
     const riderId = state.assignedRiderId || state.zones[0]?.riderId || "rider-central-01";
-    const requests = state.serviceRequests.filter(
-      (r) =>
-        r.assignedRiderId === riderId &&
-        ["open", "acknowledged", "in_progress"].includes(r.status),
-    );
+    const requests = state.serviceRequests
+      .filter(
+        (r) =>
+          r.assignedRiderId === riderId &&
+          ["open", "acknowledged", "in_progress"].includes(r.status),
+      )
+      .map((r) => {
+        const lat = Number.isFinite(Number(r.latitude)) ? Number(r.latitude) : state.home[0];
+        const lng = Number.isFinite(Number(r.longitude)) ? Number(r.longitude) : state.home[1];
+        const distanceMeters = geolib.getDistance(
+          { latitude: state.truck[0], longitude: state.truck[1] },
+          { latitude: lat, longitude: lng },
+        );
+        return { ...r, distanceMeters };
+      })
+      .sort((a, b) => (a.distanceMeters ?? 1e9) - (b.distanceMeters ?? 1e9));
     return { count: requests.length, requests };
   }
 
@@ -359,6 +421,25 @@ function executeSimTool(role, name, args = {}, state, mutations = []) {
       kind: "update_service_request",
       summary,
       payload: { requestId: reqRow.id, status, note },
+    };
+    state.pendingVoiceAction = action;
+    mutations.push({ type: "prepare_voice_action", action });
+    return { requiresConfirmation: true, confirmationId: "sim-pending", summary };
+  }
+
+  if (name === "prepareRouteIssue") {
+    const riderId = state.assignedRiderId || state.zones[0]?.riderId || "rider-central-01";
+    const street = state.riderStreets.find(
+      (s) => s.id === String(args.streetId || "") && s.riderId === riderId,
+    );
+    if (!street) throw new Error("That street is not assigned to the rider");
+    const reason = String(args.reason || "").trim().slice(0, 500);
+    if (reason.length < 3) throw new Error("Provide a short reason for skipping the street");
+    const summary = `Skip ${street.name}, ${street.locality} (${reason}) and notify residents`;
+    const action = {
+      kind: "report_route_issue",
+      summary,
+      payload: { streetId: street.id, streetName: street.name, reason },
     };
     state.pendingVoiceAction = action;
     mutations.push({ type: "prepare_voice_action", action });
@@ -523,10 +604,78 @@ async function runSimChat({ role, prompt, simState }) {
   };
 }
 
+async function triageSimPhoto({
+  imageBase64,
+  mimeType = "image/jpeg",
+  notes = "",
+  simState = {},
+  fetchImpl = fetch,
+}) {
+  const workingState = normalizeSimState(simState);
+  const triage = await photoTriage.analyzeIssuePhoto({
+    imageBase64,
+    mimeType,
+    notes,
+    streetName: workingState.homeAddress,
+    locality: workingState.assignedZoneLabel,
+    fetchImpl,
+  });
+
+  const duplicates = [];
+  for (const req of workingState.serviceRequests) {
+    if (!["open", "acknowledged", "in_progress"].includes(req.status)) continue;
+    const lat = req.latitude !== undefined && req.latitude !== null ? Number(req.latitude) : workingState.home[0];
+    const lng = req.longitude !== undefined && req.longitude !== null ? Number(req.longitude) : workingState.home[1];
+    const d = geolib.getDistance(
+      { latitude: workingState.home[0], longitude: workingState.home[1] },
+      { latitude: lat, longitude: lng },
+    );
+    if (d <= 100) {
+      duplicates.push({
+        id: req.id,
+        street: req.street,
+        status: req.status,
+        distanceMeters: d,
+      });
+    }
+  }
+  duplicates.sort((a, b) => a.distanceMeters - b.distanceMeters);
+
+  const label = triage.category.toLowerCase().replaceAll("_", " ");
+  const description = [
+    triage.summary,
+    notes ? String(notes).trim() : "",
+    triage.landmarkHint ? `Landmark: ${triage.landmarkHint}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const summary = `${label} (${triage.severity}): ${description}`.slice(0, 320);
+
+  return {
+    triage,
+    duplicates,
+    confirmationAction: {
+      kind: "create_service_request",
+      summary,
+      payload: {
+        category: triage.category,
+        severity: triage.severity,
+        description,
+        street: workingState.homeAddress,
+        locality: workingState.assignedZoneLabel || "Bengaluru",
+        duplicateOf: duplicates[0]?.id || null,
+        latitude: workingState.home[0],
+        longitude: workingState.home[1],
+      },
+    },
+  };
+}
+
 module.exports = {
   buildSimSetup,
   createSimLiveSession,
   normalizeSimState,
   executeSimTool,
   runSimChat,
+  triageSimPhoto,
 };

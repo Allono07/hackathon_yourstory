@@ -60,7 +60,7 @@ select{width:100%;padding:12px;border:1px solid #8da18f;border-radius:12px;backg
  #home .hero img{height:110px;margin:0 8px 0 24px}
  #home h2{grid-column:1/-1;font-size:20px;margin:20px 0 18px}
  #home .map-container{grid-column:1;grid-row:3 / span 3}
- #homeMap{height:440px;border-radius:16px}
+ #homeMap{height:370px;border-radius:16px}
  #home .address{grid-column:2;grid-row:3;margin:0;padding:22px;font-size:16px;line-height:1.6;border:1px solid #809b812b}
  #home #liveButton{grid-column:2;grid-row:4;margin:16px 0}
  #home .alert-controls{grid-column:2;grid-row:5;justify-self:center;justify-content:center;margin:16px auto 10px;padding:5px}
@@ -206,7 +206,8 @@ select{width:100%;padding:12px;border:1px solid #8da18f;border-radius:12px;backg
 }
 @media(max-width:400px){.signed-in header{gap:8px}.header-ai-button{padding:0 10px;height:36px;font-size:12px}}
 
-.home-secondary-actions{display:grid;gap:10px;margin-top:10px}
+.home-secondary-actions{position:relative;z-index:2;display:grid;gap:10px;margin-top:10px}
+.home-secondary-actions button{cursor:pointer}
 .ai-launcher,.home-reports-btn{display:flex;align-items:center;gap:13px;text-align:left;padding:13px 16px;margin:0}
 .ai-launcher{background:#195c20;color:white}
 .ai-launcher-icon,.home-reports-icon{display:grid;place-items:center;flex:0 0 38px;width:38px;height:38px;border-radius:12px;font-size:18px;font-weight:800}
