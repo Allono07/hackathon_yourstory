@@ -1,5 +1,5 @@
 'use strict';
-const CACHE = 'trashbuddy-resident-shell-v16';
+const CACHE = 'trashbuddy-resident-shell-v17';
 const NETWORK_FIRST_PATHS = [
   '/resident/',
   '/resident/index.html',

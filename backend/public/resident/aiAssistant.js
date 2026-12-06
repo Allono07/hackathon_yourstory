@@ -363,8 +363,8 @@ export function initResidentAi({ $, api, L, maplibreGL, show, message, getProfil
     $('aiConfirmNo').disabled = true;
     const response = await api(`/api/ai/resident/confirm/${encodeURIComponent(id)}`, {});
     setConfirmation(null);
-    appendTranscript('tool', 'Submitted', 'Missed pickup report submitted to BBMP tracker.', false);
-    message('Missed pickup report submitted.');
+    appendTranscript('tool', 'Submitted', 'Issue report submitted to TrashBuddy tracker.', false);
+    message('Report submitted.');
     if (onReportSubmitted) await onReportSubmitted(response.data);
     return { saved: true, request: response.data || {} };
   };
@@ -392,7 +392,7 @@ export function initResidentAi({ $, api, L, maplibreGL, show, message, getProfil
       const args = call.args && typeof call.args === 'object' ? call.args : {};
       let result = null;
       try {
-        if (name === 'getVehicleStatus' || name === 'getPredictedArrival' || name === 'prepareMissedCollectionReport') {
+        if (name === 'getVehicleStatus' || name === 'getPredictedArrival' || name === 'prepareMissedCollectionReport' || name === 'prepareServiceRequestReport') {
           const apiRes = await api(`/api/ai/resident/tools/${encodeURIComponent(name)}`, { arguments: args });
           result = apiRes.data || {};
           if (name === 'getVehicleStatus') {
@@ -404,11 +404,20 @@ export function initResidentAi({ $, api, L, maplibreGL, show, message, getProfil
           } else if (name === 'getPredictedArrival') {
             renderEtaCard(result);
             appendTranscript('tool', 'Arrival ETA', result.summary || 'Checked predicted arrival window.', false);
-          } else if (name === 'prepareMissedCollectionReport') {
+          } else if (name === 'prepareMissedCollectionReport' || name === 'prepareServiceRequestReport') {
             latestSpeech = '';
             if (result.confirmation) setConfirmation(result.confirmation);
-            appendTranscript('tool', 'Draft report', result.confirmation?.summary || 'Prepared missed pickup report for confirmation.', false);
+            appendTranscript('tool', 'Draft report', result.confirmation?.summary || 'Prepared issue report for confirmation.', false);
           }
+        } else if (name === 'requestPhotoCapture') {
+          const source = String(args.source || 'any').toLowerCase();
+          const input = $('aiPhotoInput');
+          if (source === 'camera') input.setAttribute('capture', 'environment');
+          else input.removeAttribute('capture');
+          $('aiPhotoBtn')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          appendTranscript('tool', 'Photo / ticket', args.reason || 'Choose Open camera, Choose from gallery, or type the issue below.', false);
+          try { input.click(); } catch {}
+          result = { opened: true, source };
         } else if (name === 'confirmPreparedAction') {
           result = await confirmReport(args.confirmationId, true);
         } else if (name === 'cancelPreparedAction') {
@@ -686,7 +695,48 @@ export function initResidentAi({ $, api, L, maplibreGL, show, message, getProfil
     }
   };
 
-  $('aiPhotoBtn').onclick = () => $('aiPhotoInput').click();
+  $('aiPhotoCameraBtn')?.addEventListener('click', () => {
+    const input = $('aiPhotoInput');
+    input.setAttribute('capture', 'environment');
+    input.click();
+  });
+  $('aiPhotoBtn').onclick = () => {
+    const input = $('aiPhotoInput');
+    input.removeAttribute('capture');
+    input.click();
+  };
+
+  $('aiTypedIssueForm')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const descEl = $('aiIssueDescription');
+    const description = descEl.value.trim();
+    if (description.length < 3) {
+      setError('Describe the issue in at least 3 characters.');
+      return;
+    }
+    const submitBtn = $('aiTypedSubmitBtn');
+    submitBtn.disabled = true;
+    setError('');
+    try {
+      const profile = getProfile ? getProfile() : null;
+      const res = await api('/api/ai/resident/requests', {
+        category: $('aiIssueCategory').value,
+        description,
+        streetName: profile?.street || '',
+        locality: profile?.locality || '',
+        latitude: profile?.latitude,
+        longitude: profile?.longitude,
+      });
+      descEl.value = '';
+      appendTranscript('tool', 'Ticket created', `${$('aiIssueCategory').selectedOptions[0]?.text || 'Issue'}: ${description}`, false);
+      message('Ticket created and saved to My reports.');
+      if (onReportSubmitted) await onReportSubmitted(res.data);
+    } catch (error) {
+      setError(error.message || 'Could not create ticket. Please try again.');
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
   $('aiPhotoInput').onchange = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = '';

@@ -6,6 +6,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 import '../services/ai_voice_service.dart';
+import '../widgets/create_report_sheet.dart';
 
 class AiVoiceScreen extends StatefulWidget {
   const AiVoiceScreen({super.key});
@@ -64,6 +65,10 @@ class _AiVoiceScreenState extends State<AiVoiceScreen>
       },
       onEta: (eta) {
         if (mounted) setState(() => _etaSnapshot = eta);
+      },
+      onPhotoCaptureRequested: (source, reason) {
+        if (!mounted) return;
+        unawaited(_handlePhotoCaptureRequest(source, reason));
       },
       onMessage: (message, {isError = false}) {
         if (!mounted) return;
@@ -162,6 +167,86 @@ class _AiVoiceScreenState extends State<AiVoiceScreen>
     } finally {
       if (mounted) setState(() => _triagingPhoto = false);
     }
+  }
+
+  Future<void> _openTypedIssueSheet({String initialDescription = ''}) async {
+    final created = await CreateReportSheet.show(
+      context,
+      initialDescription: initialDescription,
+    );
+    if (created != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Issue ticket created and saved to My reports.')),
+      );
+    }
+  }
+
+  Future<void> _handlePhotoCaptureRequest(String source, String reason) async {
+    if (!mounted) return;
+    if (source == 'camera') {
+      await _pickAndTriagePhoto(ImageSource.camera);
+      return;
+    }
+    if (source == 'gallery') {
+      await _pickAndTriagePhoto(ImageSource.gallery);
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (sheetCtx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Report with photo or text',
+              style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            if (reason.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                reason,
+                style: Theme.of(sheetCtx).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(sheetCtx).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: () {
+                Navigator.of(sheetCtx).pop();
+                unawaited(_pickAndTriagePhoto(ImageSource.camera));
+              },
+              icon: const Icon(Icons.camera_alt_outlined),
+              label: const Text('Take photo with camera'),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.of(sheetCtx).pop();
+                unawaited(_pickAndTriagePhoto(ImageSource.gallery));
+              },
+              icon: const Icon(Icons.photo_library_outlined),
+              label: const Text('Choose photo from gallery'),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.of(sheetCtx).pop();
+                unawaited(_openTypedIssueSheet(initialDescription: reason));
+              },
+              icon: const Icon(Icons.edit_note_rounded),
+              label: const Text('Type issue & create ticket'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _end() async {
@@ -400,6 +485,11 @@ class _AiVoiceScreenState extends State<AiVoiceScreen>
                             : () => _pickAndTriagePhoto(ImageSource.gallery),
                         icon: const Icon(Icons.photo_library_outlined, size: 18),
                         label: const Text('Gallery'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => unawaited(_openTypedIssueSheet()),
+                        icon: const Icon(Icons.edit_note_rounded, size: 18),
+                        label: const Text('Type issue'),
                       ),
                     ],
                   ),

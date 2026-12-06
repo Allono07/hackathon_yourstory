@@ -288,5 +288,69 @@ void main() {
       expect(triageRes['photoUrl'], 'https://storage.example/test.jpg');
       expect(latestConfirmation?.id, '44444444-4444-4444-8444-444444444444');
     });
+
+    test('handles requestPhotoCapture and prepareServiceRequestReport tool calls', () async {
+      String? requestedSource;
+      String? requestedReason;
+      AiVoiceConfirmation? confirmation;
+      final sent = <Map<String, dynamic>>[];
+
+      final service = AiVoiceService(
+        onState: (_, _) {},
+        onTranscript: (_) {},
+        onConfirmation: (c) => confirmation = c,
+        onMessage: (_, {isError}) {},
+        onPhotoCaptureRequested: (source, reason) {
+          requestedSource = source;
+          requestedReason = reason;
+        },
+      );
+      addTearDown(service.dispose);
+      service.configureTestTransport(
+        onSend: sent.add,
+        onApiRequest: (method, path, [body]) async {
+          if (path == '/api/ai/resident/tools/prepareServiceRequestReport') {
+            return {
+              'data': {
+                'requiresConfirmation': true,
+                'category': 'ROUTE_ISSUE',
+                'confirmation': {
+                  'id': '66666666-6666-4666-8666-666666666666',
+                  'summary': 'Route / road issue report: Broken pothole near gate 2',
+                },
+              },
+            };
+          }
+          return {'data': {}};
+        },
+      );
+
+      service.handleServerMessageForTest({'setupComplete': {}});
+      service.handleServerMessageForTest({
+        'toolCall': {
+          'functionCalls': [
+            {
+              'id': 'call-photo',
+              'name': 'requestPhotoCapture',
+              'args': {'source': 'camera', 'reason': 'Snap the broken pothole'},
+            },
+            {
+              'id': 'call-issue',
+              'name': 'prepareServiceRequestReport',
+              'args': {
+                'category': 'ROUTE_ISSUE',
+                'description': 'Broken pothole near gate 2',
+              },
+            },
+          ],
+        },
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(requestedSource, 'camera');
+      expect(requestedReason, 'Snap the broken pothole');
+      expect(confirmation?.id, '66666666-6666-4666-8666-666666666666');
+      expect(confirmation?.summary, contains('Broken pothole'));
+    });
   });
 }

@@ -153,11 +153,11 @@ async function analyzeIssuePhoto({
   const model = process.env.GEMINI_TEST_MODEL || 'gemini-2.5-flash';
   const parsedPhoto = parsePhotoPayload(imageBase64, mimeType);
   const contextLines = [
-    'Analyze this citizen waste-management photo from Bengaluru for TrashBuddy.',
+    'Analyze this citizen civic or waste-management photo from Bengaluru for TrashBuddy (such as overflowing bins, missed waste collection, potholes/roadblocks, or street issues).',
     'Return ONLY valid JSON with keys: category, severity, summary, landmarkHint.',
-    'Allowed category values: OVERFLOWING_BIN, MISSED_COLLECTION, COLLECTION_ACCESS_ISSUE, ROUTE_ISSUE, OTHER.',
+    'Allowed category values: OVERFLOWING_BIN, MISSED_COLLECTION, COLLECTION_ACCESS_ISSUE, ROUTE_ISSUE (use for potholes, road damage, or blocked streets), OTHER.',
     'Allowed severity values: low, medium, high, critical.',
-    'summary must be concise (1-2 factual sentences, <= 220 chars) describing the waste issue visible.',
+    'summary must be concise (1-2 factual sentences, <= 220 chars) describing the issue visible.',
     'landmarkHint must name any visible street sign, gate, bin, or shop landmark, or empty string if none.',
   ];
   if (notes) contextLines.push(`Resident note: ${String(notes).trim().slice(0, 300)}`);

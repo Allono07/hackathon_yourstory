@@ -311,3 +311,9 @@ select{width:100%;padding:12px;border:1px solid #8da18f;border-radius:12px;backg
 :root[data-theme="dark"] .severity-pill.is-high{background:#7c2d12;color:#fed7aa}:root[data-theme="dark"] .severity-pill.is-critical{background:#7f1d1d;color:#fecaca}
 .report-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .report-photo{width:100%;max-height:200px;object-fit:cover;border-radius:12px;border:1px solid #809b8133}
+.ai-photo-actions{display:flex;flex-wrap:wrap;gap:10px}
+.ai-photo-actions button{flex:1 1 160px}
+.ai-section-divider{border:0;border-top:1px solid #809b812e;margin:4px 0}
+.ai-typed-form{display:grid;gap:10px}
+.ai-typed-form select,.ai-typed-form textarea{width:100%;padding:11px 13px;border-radius:12px;border:1px solid #809b8144;background:var(--surface);color:inherit;font:inherit;font-size:14px}
+.ai-typed-form button{margin:0}

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
+import '../widgets/create_report_sheet.dart';
 
 class ServiceRequest {
   const ServiceRequest({
@@ -179,6 +180,16 @@ class _ServiceRequestsScreenState extends State<ServiceRequestsScreen> {
 
   Future<void> _onRefresh() => _load(userInitiated: true);
 
+  Future<void> _openCreateSheet() async {
+    final created = await CreateReportSheet.show(context);
+    if (created != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ticket created.')),
+      );
+      await _load(userInitiated: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -186,6 +197,11 @@ class _ServiceRequestsScreenState extends State<ServiceRequestsScreen> {
       appBar: AppBar(
         title: const Text('My reports'),
         actions: [
+          IconButton(
+            tooltip: 'New report',
+            onPressed: _openCreateSheet,
+            icon: const Icon(Icons.add_rounded),
+          ),
           IconButton(
             tooltip: 'Refresh reports',
             onPressed: _loading || _refreshing ? null : _onRefresh,
@@ -201,6 +217,11 @@ class _ServiceRequestsScreenState extends State<ServiceRequestsScreen> {
                 : const Icon(Icons.refresh),
           ),
         ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _openCreateSheet,
+        icon: const Icon(Icons.edit_note_rounded),
+        label: const Text('New report'),
       ),
       body: SafeArea(child: _buildBody(scheme)),
     );

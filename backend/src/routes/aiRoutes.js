@@ -22,11 +22,13 @@ const AI_TOOLS = [
   {name:'cancelPreparedAction',description:'Cancel the prepared action if the rider declines or asks to cancel.',parameters:{type:'OBJECT',properties:{confirmationId:{type:'STRING'}},required:['confirmationId']}},
   {name:'getPredictedArrival',description:'Get the predicted arrival ETA from live vehicle speed/distance and historical collection completion times for the resident street.',parameters:{type:'OBJECT',properties:{},required:[]}},
   {name:'prepareRouteIssue',description:'Prepare skipping or reporting a blockage/route issue on an assigned street and notifying residents on that street. Wait for explicit spoken confirmation before confirming.',parameters:{type:'OBJECT',properties:{streetId:{type:'STRING'},streetName:{type:'STRING'},reason:{type:'STRING'}},required:['reason']}},
+  {name:'prepareServiceRequestReport',description:'Prepare a resident service request or civic/street issue ticket (including missed collection, overflowing bin, broken road/pothole blocking route, collection access issue, or other civic issue). Read its summary aloud and wait for a clear spoken yes before calling confirmPreparedAction.',parameters:{type:'OBJECT',properties:{category:{type:'STRING',enum:['MISSED_COLLECTION','OVERFLOWING_BIN','COLLECTION_ACCESS_ISSUE','ROUTE_ISSUE','OTHER']},description:{type:'STRING'},streetName:{type:'STRING'},locality:{type:'STRING'}},required:['description']}},
+  {name:'requestPhotoCapture',description:'Prompt the resident app to open the camera or photo gallery picker when the resident wants to snap/select an issue photo (such as an overflowing bin, black spot, or broken pothole).',parameters:{type:'OBJECT',properties:{source:{type:'STRING',enum:['camera','gallery','any']},reason:{type:'STRING'}},required:['source']}},
 ];
 
 function buildSetupForRole(model, role) {
   const roleTools = role === 'resident'
-    ? [AI_TOOLS[0], AI_TOOLS[10], AI_TOOLS[3], AI_TOOLS[4], AI_TOOLS[5]]
+    ? [AI_TOOLS[0], AI_TOOLS[10], AI_TOOLS[3], AI_TOOLS[12], AI_TOOLS[13], AI_TOOLS[4], AI_TOOLS[5]]
     : [AI_TOOLS[1], AI_TOOLS[2], AI_TOOLS[6], AI_TOOLS[7], AI_TOOLS[11], AI_TOOLS[8], AI_TOOLS[9]];
   return {
     model: `models/${model}`,
@@ -37,7 +39,7 @@ function buildSetupForRole(model, role) {
     systemInstruction: {
       parts: [{
         text: role === 'resident'
-          ? 'You are TrashBuddy, the resident’s Bengaluru BBMP collection-vehicle tracking assistant. Introduce yourself as “TrashBuddy, your BBMP collection vehicle tracking assistant” when it helps the conversation. Explain that TrashBuddy helps Bengaluru residents know when a BBMP waste-collection auto is nearby and report a missed pickup. You are a TrashBuddy app assistant, not an official BBMP representative; never imply that you speak for or are endorsed by BBMP. Speak warmly and briefly, in the resident’s language; handle Kannada, Hindi, English, and code-switching naturally. Use only resident tool results (getVehicleStatus and getPredictedArrival) for assignments, vehicle locations, historical arrival windows, and ETA. If no assigned vehicle or fresh location is available, say so plainly; do not invent vehicle assignments, locations, arrival times, BBMP schedules, rules, or guarantees. For a missed-pickup report, call prepareMissedCollectionReport, read its actual summary aloud, and wait for a clear spoken yes before calling confirmPreparedAction. If the resident says no or asks to cancel, call cancelPreparedAction. Never confirm from silence, ambiguous speech, or inferred intent, and never claim the report was submitted until the backend confirms it.'
+          ? 'You are TrashBuddy, the resident’s Bengaluru BBMP collection-vehicle and neighbourhood issue assistant. Introduce yourself as “TrashBuddy, your BBMP collection and neighbourhood issue assistant” when it helps the conversation. Explain that TrashBuddy helps Bengaluru residents know when a BBMP waste-collection auto is nearby and report missed pickups, overflowing bins, roadblocks or potholes, collection access problems, or other street issues. You are a TrashBuddy app assistant, not an official BBMP representative; never imply that you speak for or are endorsed by BBMP. Speak warmly and briefly, in the resident’s language; handle Kannada, Hindi, English, and code-switching naturally. Use only resident tool results (getVehicleStatus and getPredictedArrival) for assignments, vehicle locations, historical arrival windows, and ETA. If no assigned vehicle or fresh location is available, say so plainly; do not invent vehicle assignments, locations, arrival times, BBMP schedules, rules, or guarantees. For any missed-pickup, bin, pothole, roadblock, or civic street issue, call prepareServiceRequestReport (choosing MISSED_COLLECTION, OVERFLOWING_BIN, COLLECTION_ACCESS_ISSUE, ROUTE_ISSUE for potholes/roadblocks, or OTHER for general civic issues) or prepareMissedCollectionReport, read its actual summary aloud, and wait for a clear spoken yes before calling confirmPreparedAction. If a photo would help or the resident asks to send/take a photo, call requestPhotoCapture (camera, gallery, or any) so the app opens the camera/gallery options right away, and mention they can also tap Type issue to submit a typed ticket. If the resident says no or asks to cancel, call cancelPreparedAction. Never confirm from silence, ambiguous speech, or inferred intent, and never claim the report was submitted until the backend confirms it.'
           : 'You are TrashBuddy, your Bengaluru collection rider assistant. Speak concisely for riders working in the field, and respond naturally in Kannada, Hindi, English, or code-switched speech. You are a TrashBuddy app assistant, not an official BBMP representative; never claim to represent or speak for BBMP. Use only streets, routes, distances, and service requests returned by your authenticated backend tools (getAssignedRoute and getPendingRequests). Never invent routes, streets, or request statuses, and never treat GPS as proof that a collection was completed. To mark a street collected, call prepareCollectionStatusUpdate using an assigned streetId returned by getAssignedRoute, read back the exact street name and note aloud, and wait for a clear spoken confirmation from the rider before calling confirmPreparedAction. To skip a street or log a roadblock/route issue, call prepareRouteIssue with streetId and reason, read it back aloud, and wait for clear spoken confirmation before calling confirmPreparedAction. To update an assigned pending service request to in_progress or resolved, call prepareServiceRequestStatusUpdate using its requestId, read back the request, target status, and note aloud, and wait for a clear spoken confirmation before calling confirmPreparedAction. If the rider declines or asks to cancel, call cancelPreparedAction and confirm that nothing was saved. Never confirm from silence, ambiguous speech, or inferred intent, and never claim an update succeeded until the backend confirms it.',
       }],
     },
@@ -75,7 +77,7 @@ async function issueSession(req,res,role){
 router.post('/session/resident', asyncHandler((req,res)=>issueSession(req,res,'resident')));
 router.post('/session/rider', requireRider, asyncHandler((req,res)=>issueSession(req,res,'rider')));
 router.post('/resident/tools/:name', asyncHandler(async(req,res)=>{
-  if(!['getVehicleStatus','getPredictedArrival','prepareMissedCollectionReport'].includes(req.params.name)) return res.status(403).json({message:'Tool is not allowed for this account'});
+  if(!['getVehicleStatus','getPredictedArrival','prepareMissedCollectionReport','prepareServiceRequestReport'].includes(req.params.name)) return res.status(403).json({message:'Tool is not allowed for this account'});
   const data=await ai.runTool(req.identity,'resident',null,req.params.name,req.body?.arguments||{});
   res.json({data});
 }));
@@ -189,6 +191,48 @@ router.get('/resident/requests', asyncHandler(async (req,res)=>{
   const resident=await store.getByAuth(req.identity.user.id);
   if(!resident)return res.status(404).json({message:'Complete your resident profile first'});
   res.json({data:await ai.residentRequests(resident.id)});
+}));
+router.post('/resident/requests', asyncHandler(async (req,res)=>{
+  const resident=await store.getByAuth(req.identity.user.id);
+  if(!resident)return res.status(404).json({message:'Complete your resident profile first'});
+  const {
+    category='OTHER',
+    description='',
+    streetName,
+    locality,
+    severity,
+    latitude,
+    longitude,
+    photoUrl,
+    photoPath,
+    duplicateOf,
+  } = req.body || {};
+  let resolvedDuplicateOf = duplicateOf || null;
+  let duplicates = [];
+  if (!resolvedDuplicateOf) {
+    try {
+      duplicates = await photoTriage.findNearbyDuplicateRequests({
+        resident,
+        latitude,
+        longitude,
+        radiusMeters: 100,
+      });
+      resolvedDuplicateOf = duplicates[0]?.id || null;
+    } catch (_) {}
+  }
+  const created = await ai.createRequest(resident, {
+    category,
+    description,
+    streetName,
+    locality,
+    severity,
+    latitude,
+    longitude,
+    photoUrl,
+    photoPath,
+    duplicateOf: resolvedDuplicateOf,
+  });
+  res.status(201).json({ data: created, duplicates });
 }));
 router.post('/resident/requests/prepare', asyncHandler(async(req,res)=>{
   const resident=await store.getByAuth(req.identity.user.id);

@@ -134,6 +134,7 @@ class AiVoiceService {
     required this.onMessage,
     this.onVehicleStatus,
     this.onEta,
+    this.onPhotoCaptureRequested,
   });
 
   static const MethodChannel _audioMethodChannel = MethodChannel(
@@ -149,6 +150,7 @@ class AiVoiceService {
   final void Function(String message, {bool? isError}) onMessage;
   final void Function(AiVehicleMapSnapshot snapshot)? onVehicleStatus;
   final void Function(AiEtaSnapshot eta)? onEta;
+  final void Function(String source, String reason)? onPhotoCaptureRequested;
 
   StreamSubscription<dynamic>? _microphoneSubscription;
   WebSocket? _socket;
@@ -622,9 +624,15 @@ class AiVoiceService {
           response = await _confirm(args['confirmationId']?.toString());
         } else if (name == 'cancelPreparedAction') {
           response = await _cancel(args['confirmationId']?.toString());
+        } else if (name == 'requestPhotoCapture') {
+          final source = args['source']?.toString().trim().toLowerCase() ?? 'any';
+          final reason = args['reason']?.toString().trim() ?? '';
+          onPhotoCaptureRequested?.call(source, reason);
+          response = {'opened': true, 'source': source};
         } else if (name == 'getVehicleStatus' ||
             name == 'getPredictedArrival' ||
-            name == 'prepareMissedCollectionReport') {
+            name == 'prepareMissedCollectionReport' ||
+            name == 'prepareServiceRequestReport') {
           final apiOverride = _apiOverride;
           final result = apiOverride != null
               ? await apiOverride(
@@ -768,7 +776,7 @@ class AiVoiceService {
       _pendingConfirmation = null;
       _lastFinalUtterance = '';
       onConfirmation(null);
-      onMessage('Missed-collection report submitted.');
+      onMessage('Report submitted.');
       return Map<String, dynamic>.from(created);
     } finally {
       _confirmationInFlight = false;

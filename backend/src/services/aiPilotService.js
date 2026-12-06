@@ -303,7 +303,7 @@ async function residentPredictedArrival(residentOrId) {
 }
 
 async function createRequest(resident, input) {
-  const category = String(input.category || 'MISSED_COLLECTION').toUpperCase();
+  const category = normalizeIssueCategory(input.category, 'MISSED_COLLECTION');
   const description = String(input.description || '').trim().slice(0, 2000);
   if (!CATEGORIES.has(category) || description.length < 3) throw Object.assign(new Error('Provide a valid request category and description'), { statusCode: 400 });
   const assignment = await assignedRider(resident.id);
@@ -556,6 +556,51 @@ async function prepareConfirmation(identity, role, operation, payload, summary) 
   return row;
 }
 
+const CATEGORY_LABELS = new Map([
+  ['MISSED_COLLECTION', 'Missed collection'],
+  ['OVERFLOWING_BIN', 'Overflowing bin'],
+  ['COLLECTION_ACCESS_ISSUE', 'Collection access issue'],
+  ['ROUTE_ISSUE', 'Route / road issue'],
+  ['OTHER', 'Civic / service issue'],
+]);
+
+function normalizeIssueCategory(value, fallback = 'OTHER') {
+  const raw = String(value || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (CATEGORIES.has(raw)) return raw;
+  if (/POTHOLE|ROAD|BLOCK|OBSTRUCT|TRAFFIC|BROKEN_STREET/.test(raw)) return 'ROUTE_ISSUE';
+  if (/BIN|OVERFLOW|GARBAGE_PILE|BLACK_SPOT|DUMP/.test(raw)) return 'OVERFLOWING_BIN';
+  if (/ACCESS|GATE|LOCK/.test(raw)) return 'COLLECTION_ACCESS_ISSUE';
+  if (/MISS|SKIP|PICKUP/.test(raw)) return 'MISSED_COLLECTION';
+  return CATEGORIES.has(fallback) ? fallback : 'OTHER';
+}
+
+async function prepareResidentIssueConfirmation(identity, args = {}, fallbackCategory = 'OTHER') {
+  const category = normalizeIssueCategory(args.category, fallbackCategory);
+  const payload = {
+    category,
+    description: String(args.description || ''),
+    streetName: args.streetName,
+    locality: args.locality,
+  };
+  const description = payload.description.trim();
+  if (description.length < 3 || description.length > 2000) {
+    throw Object.assign(new Error('Describe the issue in 3 to 2000 characters'), { statusCode: 400 });
+  }
+  const details = [description, payload.streetName, payload.locality].filter(Boolean).join(', ').slice(0, 410);
+  const label = CATEGORY_LABELS.get(category) || 'Service issue';
+  return {
+    requiresConfirmation: true,
+    category,
+    confirmation: await prepareConfirmation(
+      identity,
+      'resident',
+      'create_service_request',
+      payload,
+      `${label} report: ${details}`,
+    ),
+  };
+}
+
 async function runTool(identity, role, riderId, name, args={}) {
   if(role==='resident') {
     const resident=await store.getByAuth(identity.user.id);
@@ -563,11 +608,10 @@ async function runTool(identity, role, riderId, name, args={}) {
     if(name==='getVehicleStatus')return residentVehicleStatus(resident);
     if(name==='getPredictedArrival')return residentPredictedArrival(resident);
     if(name==='prepareMissedCollectionReport'){
-      const payload={category:'MISSED_COLLECTION',description:String(args.description||''),streetName:args.streetName,locality:args.locality};
-      const description=payload.description.trim();
-      if(description.length<3||description.length>2000)throw Object.assign(new Error('Describe the missed collection in 3 to 2000 characters'),{statusCode:400});
-      const details=[description,payload.streetName,payload.locality].filter(Boolean).join(', ').slice(0,430);
-      return {requiresConfirmation:true,confirmation:await prepareConfirmation(identity,'resident','create_service_request',payload,`Missed collection report: ${details}`)};
+      return prepareResidentIssueConfirmation(identity, args, 'MISSED_COLLECTION');
+    }
+    if(name==='prepareServiceRequestReport'){
+      return prepareResidentIssueConfirmation(identity, args, 'OTHER');
     }
   }
   if(role==='rider'){

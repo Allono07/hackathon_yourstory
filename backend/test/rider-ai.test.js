@@ -65,9 +65,14 @@ test('buildSetupForRole preserves resident-only tools for resident sessions', ()
     'getVehicleStatus',
     'getPredictedArrival',
     'prepareMissedCollectionReport',
+    'prepareServiceRequestReport',
+    'requestPhotoCapture',
     'confirmPreparedAction',
     'cancelPreparedAction',
   ]);
+  const prompt = setup.systemInstruction.parts[0].text;
+  assert.match(prompt, /potholes|roadblocks|prepareServiceRequestReport/);
+  assert.match(prompt, /requestPhotoCapture/);
 });
 
 test('requireRider handles GET requests with undefined req.body', async () => {
