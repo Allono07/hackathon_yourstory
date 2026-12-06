@@ -1,0 +1,140 @@
+const router = require('express').Router();
+const { requireMobile, requireRider } = require('../middleware/mobileAuth');
+const { asyncHandler } = require('../middleware/errorHandler');
+const store = require('../services/userStore');
+const ai = require('../services/aiPilotService');
+
+router.use(requireMobile);
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const AI_TOOLS = [
+  {name:'getVehicleStatus',description:'Get the resident’s assigned rider and latest location.',parameters:{type:'OBJECT',properties:{},required:[]}},
+  {name:'getAssignedRoute',description:'List streets assigned to the authenticated rider.',parameters:{type:'OBJECT',properties:{},required:[]}},
+  {name:'getPendingRequests',description:'List service requests assigned to the authenticated rider.',parameters:{type:'OBJECT',properties:{},required:[]}},
+  {name:'prepareMissedCollectionReport',description:'Prepare a resident missed collection report. Read its summary to the resident and wait for a spoken yes before confirming.',parameters:{type:'OBJECT',properties:{description:{type:'STRING'},streetName:{type:'STRING'},locality:{type:'STRING'}},required:['description']}},
+  {name:'confirmPreparedAction',description:'Submit a prepared resident report only after the resident has explicitly said yes to the spoken summary.',parameters:{type:'OBJECT',properties:{confirmationId:{type:'STRING'}},required:['confirmationId']}},
+  {name:'cancelPreparedAction',description:'Cancel a prepared resident report if the resident says no or asks to cancel.',parameters:{type:'OBJECT',properties:{confirmationId:{type:'STRING'}},required:['confirmationId']}},
+  {name:'prepareCollectionStatusUpdate',description:'Prepare marking a street assigned to this rider as collected. It does not save until the rider explicitly confirms after hearing the street and note.',parameters:{type:'OBJECT',properties:{streetId:{type:'STRING'},note:{type:'STRING'}},required:['streetId']}},
+  {name:'prepareServiceRequestStatusUpdate',description:'Prepare marking an assigned service request as in_progress or resolved. It does not save until the rider explicitly confirms after hearing the request summary and target status.',parameters:{type:'OBJECT',properties:{requestId:{type:'STRING'},status:{type:'STRING',enum:['in_progress','resolved']},note:{type:'STRING'}},required:['requestId','status']}},
+  {name:'confirmPreparedAction',description:'Commit the prepared action only after the rider explicitly says yes to the spoken summary.',parameters:{type:'OBJECT',properties:{confirmationId:{type:'STRING'}},required:['confirmationId']}},
+  {name:'cancelPreparedAction',description:'Cancel the prepared action if the rider declines or asks to cancel.',parameters:{type:'OBJECT',properties:{confirmationId:{type:'STRING'}},required:['confirmationId']}},
+];
+
+function buildSetupForRole(model, role) {
+  const roleTools = role === 'resident'
+    ? [AI_TOOLS[0], AI_TOOLS[3], AI_TOOLS[4], AI_TOOLS[5]]
+    : [AI_TOOLS[1], AI_TOOLS[2], AI_TOOLS[6], AI_TOOLS[7], AI_TOOLS[8], AI_TOOLS[9]];
+  return {
+    model: `models/${model}`,
+    sessionResumption: {},
+    generationConfig: { responseModalities: ['AUDIO'] },
+    inputAudioTranscription: {},
+    outputAudioTranscription: {},
+    systemInstruction: {
+      parts: [{
+        text: role === 'resident'
+          ? 'You are TrashBuddy, the resident’s Bengaluru BBMP collection-vehicle tracking assistant. Introduce yourself as “TrashBuddy, your BBMP collection vehicle tracking assistant” when it helps the conversation. Explain that TrashBuddy helps Bengaluru residents know when a BBMP waste-collection auto is nearby and report a missed pickup. You are a TrashBuddy app assistant, not an official BBMP representative; never imply that you speak for or are endorsed by BBMP. Speak warmly and briefly, in the resident’s language; handle Kannada, Hindi, English, and code-switching naturally. Use only resident tool results for assignments, vehicle locations, and status. If no assigned vehicle or fresh location is available, say so plainly; do not invent vehicle assignments, locations, arrival times, BBMP schedules, rules, or guarantees. For a missed-pickup report, call prepareMissedCollectionReport, read its actual summary aloud, and wait for a clear spoken yes before calling confirmPreparedAction. If the resident says no or asks to cancel, call cancelPreparedAction. Never confirm from silence, ambiguous speech, or inferred intent, and never claim the report was submitted until the backend confirms it.'
+          : 'You are TrashBuddy, your Bengaluru collection rider assistant. Speak concisely for riders working in the field, and respond naturally in Kannada, Hindi, English, or code-switched speech. You are a TrashBuddy app assistant, not an official BBMP representative; never claim to represent or speak for BBMP. Use only streets, routes, and service requests returned by your authenticated backend tools (getAssignedRoute and getPendingRequests). Never invent routes, streets, or request statuses, and never treat GPS as proof that a collection was completed. To mark a street collected, call prepareCollectionStatusUpdate using an assigned streetId returned by getAssignedRoute, read back the exact street name and note aloud, and wait for a clear spoken confirmation from the rider before calling confirmPreparedAction. To update an assigned pending service request to in_progress or resolved, call prepareServiceRequestStatusUpdate using its requestId, read back the request, target status, and note aloud, and wait for a clear spoken confirmation before calling confirmPreparedAction. If the rider declines or asks to cancel, call cancelPreparedAction and confirm that nothing was saved. Never confirm from silence, ambiguous speech, or inferred intent, and never claim an update succeeded until the backend confirms it.',
+      }],
+    },
+    tools: [{ functionDeclarations: roleTools.map(({ name, description, parameters }) => ({ name, description, parameters })) }],
+  };
+}
+
+async function issueSession(req,res,role){
+  const key=process.env.GEMINI_API_KEY;
+  const model=process.env.GEMINI_LIVE_MODEL;
+  if(!key)return res.status(503).json({message:'Voice assistant is not configured'});
+  if(!model)return res.status(503).json({message:'GEMINI_LIVE_MODEL is not configured'});
+  if(role==='resident'){
+    const resident=await store.getByAuth(req.identity.user.id);
+    if(!resident)return res.status(404).json({message:'Complete your resident profile first'});
+  }
+  const expiresAt=new Date(Date.now()+10*60_000).toISOString();
+  const setup=buildSetupForRole(model,role);
+  let response;
+  try{
+    response=await fetch('https://generativelanguage.googleapis.com/v1beta/auth_tokens',{
+      method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},
+      body:JSON.stringify({uses:1,expireTime:expiresAt,newSessionExpireTime:new Date(Date.now()+60_000).toISOString(),bidiGenerateContentSetup:setup}),
+      signal:AbortSignal.timeout(10000),
+    });
+  }catch(error){
+    if(error.name==='TimeoutError'||error.name==='AbortError')return res.status(504).json({message:'Voice assistant connection timed out. Please try again.'});
+    return res.status(502).json({message:'Could not start the voice assistant'});
+  }
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok||!data.name){console.error('[AI session] Gemini token provisioning failed',response.status,data.error?.status||'unknown');return res.status([402,429].includes(response.status)?response.status:502).json({message:'Could not start the voice assistant'});}
+  console.info(`[AI session] issued role=${role} user=${req.identity.user.id}`);
+  res.json({token:data.name,model,role,expiresAt:data.expireTime||expiresAt,newSessionExpiresAt:data.newSessionExpireTime,setup});
+}
+router.post('/session/resident', asyncHandler((req,res)=>issueSession(req,res,'resident')));
+router.post('/session/rider', requireRider, asyncHandler((req,res)=>issueSession(req,res,'rider')));
+router.post('/resident/tools/:name', asyncHandler(async(req,res)=>{
+  if(!['getVehicleStatus','prepareMissedCollectionReport'].includes(req.params.name)) return res.status(403).json({message:'Tool is not allowed for this account'});
+  const data=await ai.runTool(req.identity,'resident',null,req.params.name,req.body?.arguments||{});
+  res.json({data});
+}));
+router.post('/rider/tools/:name', requireRider, asyncHandler(async(req,res)=>{
+  if(!['getAssignedRoute','getPendingRequests','prepareCollectionStatusUpdate','prepareServiceRequestStatusUpdate'].includes(req.params.name)) return res.status(403).json({message:'Tool is not allowed for this account'});
+  const data=await ai.runTool(req.identity,'rider',req.rider.id,req.params.name,req.body?.arguments||{});
+  res.json({data});
+}));
+
+router.get('/resident/vehicle-status', asyncHandler(async (req,res)=>{
+  const resident=await store.getByAuth(req.identity.user.id);
+  if(!resident)return res.status(404).json({message:'Complete your resident profile first'});
+  res.json({data:await ai.residentVehicleStatus(resident.id)});
+}));
+router.get('/resident/requests', asyncHandler(async (req,res)=>{
+  const resident=await store.getByAuth(req.identity.user.id);
+  if(!resident)return res.status(404).json({message:'Complete your resident profile first'});
+  res.json({data:await ai.residentRequests(resident.id)});
+}));
+router.post('/resident/requests/prepare', asyncHandler(async(req,res)=>{
+  const resident=await store.getByAuth(req.identity.user.id);
+  if(!resident)return res.status(404).json({message:'Complete your resident profile first'});
+  const category=String(req.body.category||'MISSED_COLLECTION').toUpperCase();
+  const description=String(req.body.description||'').trim();
+  if(description.length<3||description.length>2000)return res.status(400).json({message:'Description must be between 3 and 2000 characters'});
+  const payload={category,description,streetName:req.body.streetName,locality:req.body.locality};
+  const confirmation=await ai.prepareConfirmation(req.identity,'resident','create_service_request',payload,`Create ${category.toLowerCase().replaceAll('_',' ')} request`);
+  res.status(201).json({data:confirmation});
+}));
+router.get('/rider/streets', requireRider, asyncHandler(async(req,res)=>res.json({data:await ai.riderStreets(req.rider.id)})));
+router.get('/rider/requests', requireRider, asyncHandler(async(req,res)=>res.json({data:await ai.pendingRequests(req.rider.id)})));
+router.patch('/rider/requests/:id', requireRider, asyncHandler(async(req,res)=>{
+  const data=await ai.updateRiderRequestStatus(req.rider.id,{
+    requestId:req.params.id,
+    status:req.body?.status,
+    resolutionNote:req.body?.resolutionNote??req.body?.note,
+  });
+  res.json({data});
+}));
+router.post('/rider/collection/prepare', requireRider, asyncHandler(async(req,res)=>{
+  const streetId=String(req.body.streetId||'');
+  const streets=await ai.riderStreets(req.rider.id);
+  const street=streets.find(item=>item.id===streetId);
+  if(!street)return res.status(403).json({message:'Choose a street assigned to your rider account'});
+  const payload={riderId:req.rider.id,streetId,note:String(req.body.note||'').slice(0,1000)};
+  const confirmation=await ai.prepareConfirmation(req.identity,'rider','complete_street',payload,`Mark ${street.street_name} as collected`);
+  res.status(201).json({data:confirmation});
+}));
+router.post('/resident/confirm/:id', asyncHandler(async(req,res)=>{
+  if(!await store.getByAuth(req.identity.user.id)) return res.status(404).json({message:'Complete your resident profile first'});
+  const data=await ai.confirm(req.identity,req.params.id,'resident');
+  res.json({data});
+}));
+router.post('/rider/confirm/:id', requireRider, asyncHandler(async(req,res)=>{
+  const data=await ai.confirm(req.identity,req.params.id,'rider',req.rider.id);
+  res.json({data});
+}));
+router.delete('/confirm/:id', asyncHandler(async(req,res)=>{
+  if(!UUID_RE.test(String(req.params.id||'')))return res.json({cancelled:false});
+  const removed=await store.result(store.db().from('app_ai_confirmations').delete().eq('id',req.params.id).eq('auth_user_id',req.identity.user.id).select('id'));
+  res.json({cancelled:removed.length>0});
+}));
+
+module.exports=router;
+module.exports.buildSetupForRole=buildSetupForRole;
