@@ -615,7 +615,8 @@ class RiderVoiceService {
         } else if (name == 'getAssignedRoute' ||
             name == 'getPendingRequests' ||
             name == 'prepareCollectionStatusUpdate' ||
-            name == 'prepareServiceRequestStatusUpdate') {
+            name == 'prepareServiceRequestStatusUpdate' ||
+            name == 'prepareRouteIssue') {
           final result = await _api(
             'POST',
             '/api/ai/rider/tools/$name',
@@ -683,10 +684,13 @@ class RiderVoiceService {
       id: data['id'].toString(),
       summary:
           data['summary']?.toString() ??
-          'Mark this street as collected?',
+          'Confirm this update?',
       streetName: response['streetName']?.toString() ?? '',
       locality: response['locality']?.toString() ?? '',
-      note: response['note']?.toString() ?? '',
+      note:
+          response['note']?.toString() ??
+          response['reason']?.toString() ??
+          '',
       expiresAt: DateTime.tryParse(data['expires_at']?.toString() ?? ''),
     );
     _lastFinalUtterance = '';

@@ -10,6 +10,7 @@ import 'login_screen.dart';
 import '../widgets/logout_progress.dart';
 import 'settings_screen.dart';
 import 'rider_voice_screen.dart';
+import 'rider_requests_screen.dart';
 import '../services/auth_service.dart';
 import '../services/rider_push_service.dart';
 
@@ -34,6 +35,14 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _backendResponseMinimized = false;
   StreamSubscription<ServiceStatus>? _serviceStatusSub;
   StreamSubscription? _updateSub, _responseSub;
+  double? _dwellAnchorLat;
+  double? _dwellAnchorLng;
+  DateTime? _dwellAnchorSince;
+  DateTime? _lastDwellCheckAt;
+  bool _dwellCheckInFlight = false;
+  bool _resolvingDwellCandidate = false;
+  Map<String, dynamic>? _dwellPromptCandidate;
+  final Map<String, DateTime> _dismissedDwellUntil = {};
 
   @override
   void initState() {
@@ -95,6 +104,11 @@ class _HomeScreenState extends State<HomeScreen> {
           context,
           listen: false,
         ).updateLocation(event);
+        final lat = (event['latitude'] as num?)?.toDouble();
+        final lng = (event['longitude'] as num?)?.toDouble();
+        if (lat != null && lng != null) {
+          unawaited(_evaluateDwellAutoPrompt(lat, lng));
+        }
       }
     });
     _responseSub = service.on('backendResponse').listen((event) {
@@ -117,6 +131,186 @@ class _HomeScreenState extends State<HomeScreen> {
         });
       }
     });
+  }
+
+  Future<void> _evaluateDwellAutoPrompt(double lat, double lng) async {
+    final now = DateTime.now();
+    if (_dwellAnchorLat == null ||
+        _dwellAnchorLng == null ||
+        _dwellAnchorSince == null ||
+        Geolocator.distanceBetween(_dwellAnchorLat!, _dwellAnchorLng!, lat, lng) >
+            15) {
+      _dwellAnchorLat = lat;
+      _dwellAnchorLng = lng;
+      _dwellAnchorSince = now;
+      return;
+    }
+
+    if (now.difference(_dwellAnchorSince!) < const Duration(seconds: 30)) {
+      return;
+    }
+    if (_dwellCheckInFlight ||
+        (_lastDwellCheckAt != null &&
+            now.difference(_lastDwellCheckAt!) < const Duration(seconds: 30))) {
+      return;
+    }
+
+    _dwellCheckInFlight = true;
+    _lastDwellCheckAt = now;
+    try {
+      final body = await AuthService.request(
+        'POST',
+        '/api/ai/rider/dwell-check',
+        {'latitude': lat, 'longitude': lng},
+      );
+      if (!mounted) return;
+      final candidate = body['data']?['candidate'];
+      if (candidate is! Map) return;
+      final candidateId = candidate['id']?.toString() ?? '';
+      if (candidateId.isEmpty) return;
+      final suppressedUntil = _dismissedDwellUntil[candidateId];
+      if (suppressedUntil != null && now.isBefore(suppressedUntil)) return;
+
+      setState(() {
+        _dwellPromptCandidate = Map<String, dynamic>.from(candidate);
+      });
+    } catch (_) {
+      // Dwell prompt is best-effort; never interrupt active location sharing.
+    } finally {
+      _dwellCheckInFlight = false;
+    }
+  }
+
+  Future<void> _resolveDwellCandidate() async {
+    final candidate = _dwellPromptCandidate;
+    final requestId = candidate?['id']?.toString() ?? '';
+    if (_resolvingDwellCandidate || requestId.isEmpty) return;
+    setState(() => _resolvingDwellCandidate = true);
+    try {
+      await AuthService.request(
+        'PATCH',
+        '/api/ai/rider/requests/$requestId',
+        {
+          'status': 'resolved',
+          'note': 'Resolved while stopped near request location',
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _dismissedDwellUntil[requestId] = DateTime.now().add(
+          const Duration(minutes: 10),
+        );
+        _dwellPromptCandidate = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Nearby service request marked resolved.')),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _resolvingDwellCandidate = false);
+    }
+  }
+
+  Widget _buildDwellPromptBanner() {
+    final candidate = _dwellPromptCandidate;
+    if (candidate == null) return const SizedBox.shrink();
+    final street = candidate['street_name']?.toString().trim() ?? '';
+    final distance = candidate['distanceMeters'];
+    final locationLabel = street.isNotEmpty
+        ? '$street (${distance ?? '?'} m away)'
+        : '${distance ?? '?'} m away';
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF8DB),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFD97706), width: 1.5),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.near_me_rounded,
+                  color: Color(0xFF92400E),
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Stopped near $locationLabel — mark resolved?',
+                    style: const TextStyle(
+                      color: Color(0xFF451A03),
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Dismiss',
+                  icon: const Icon(Icons.close, size: 18, color: Color(0xFF92400E)),
+                  onPressed: () {
+                    final id = candidate['id']?.toString() ?? '';
+                    setState(() {
+                      if (id.isNotEmpty) {
+                        _dismissedDwellUntil[id] = DateTime.now().add(
+                          const Duration(minutes: 10),
+                        );
+                      }
+                      _dwellPromptCandidate = null;
+                    });
+                  },
+                ),
+              ],
+            ),
+            if ((candidate['description']?.toString() ?? '').isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                candidate['description'].toString(),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Color(0xFF78350F), fontSize: 13),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed:
+                        _resolvingDwellCandidate ? null : _resolveDwellCandidate,
+                    icon: const Icon(Icons.check_circle_outline, size: 18),
+                    label: Text(
+                      _resolvingDwellCandidate ? 'Saving…' : 'Mark resolved',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const RiderVoiceScreen(),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.mic_rounded, size: 18),
+                  label: const Text('Co-Pilot'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildBackendResponsePanel() {
@@ -460,6 +654,20 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: const Color(0xFF145DA0),
+        foregroundColor: Colors.white,
+        onPressed: () {
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const RiderVoiceScreen()),
+          );
+        },
+        icon: const Icon(Icons.mic_rounded, size: 26),
+        label: const Text(
+          'Voice Co-Pilot',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+      ),
       body: Consumer<DriverProvider>(
         builder: (context, provider, child) {
           // Sync controllers if needed
@@ -621,17 +829,13 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       const SizedBox(height: 12),
                       SizedBox(
-                        height: 58,
-                        child: FilledButton.tonalIcon(
+                        height: 76,
+                        child: FilledButton.icon(
                           style: FilledButton.styleFrom(
-                            backgroundColor: const Color(
-                              0xFF145DA0,
-                            ).withValues(alpha: .12),
-                            foregroundColor: Theme.of(
-                              context,
-                            ).colorScheme.primary,
+                            backgroundColor: const Color(0xFF145DA0),
+                            foregroundColor: Colors.white,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(18),
+                              borderRadius: BorderRadius.circular(20),
                             ),
                           ),
                           onPressed: () {
@@ -641,16 +845,39 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                             );
                           },
-                          icon: const Icon(Icons.graphic_eq_rounded),
-                          label: const Text(
-                            'Talk to TrashBuddy',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                            ),
+                          icon: const Icon(Icons.mic_rounded, size: 28),
+                          label: const Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Hands-Free Voice Co-Pilot',
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              Text(
+                                'Nearest houses, skip street, or resolve requests',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ],
                           ),
                         ),
                       ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const RiderRequestsScreen(),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.inbox_outlined),
+                        label: const Text('Pending resident requests'),
+                      ),
+                      _buildDwellPromptBanner(),
                       const SizedBox(height: 28),
                       const Text(
                         'Your ride',

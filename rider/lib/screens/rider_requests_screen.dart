@@ -12,11 +12,15 @@ class RiderServiceRequest {
     required this.description,
     this.streetName,
     this.locality,
+    this.photoUrl,
+    this.severity,
+    this.distanceMeters,
     this.resolutionNote,
     this.createdAt,
   });
 
   factory RiderServiceRequest.fromJson(Map<String, dynamic> json) {
+    final rawDist = json['distanceMeters'];
     return RiderServiceRequest(
       id: json['id']?.toString() ?? '',
       category: json['category']?.toString() ?? 'OTHER',
@@ -24,6 +28,9 @@ class RiderServiceRequest {
       description: json['description']?.toString() ?? '',
       streetName: _clean(json['street_name']),
       locality: _clean(json['locality']),
+      photoUrl: _clean(json['photo_url']),
+      severity: _clean(json['severity']),
+      distanceMeters: rawDist is num ? rawDist.round() : null,
       resolutionNote: _clean(json['resolution_note']),
       createdAt: DateTime.tryParse(
         json['created_at']?.toString().trim() ?? '',
@@ -37,8 +44,17 @@ class RiderServiceRequest {
   final String description;
   final String? streetName;
   final String? locality;
+  final String? photoUrl;
+  final String? severity;
+  final int? distanceMeters;
   final String? resolutionNote;
   final DateTime? createdAt;
+
+  String? get distanceLabel {
+    final d = distanceMeters;
+    if (d == null) return null;
+    return d < 1000 ? '$d m away' : '${(d / 1000).toStringAsFixed(1)} km away';
+  }
 
   String get categoryLabel => switch (category.toUpperCase()) {
     'MISSED_COLLECTION' => 'Missed collection',
@@ -79,6 +95,9 @@ class RiderServiceRequest {
       description: description,
       streetName: streetName,
       locality: locality,
+      photoUrl: photoUrl,
+      severity: severity,
+      distanceMeters: distanceMeters,
       resolutionNote: resolutionNote ?? this.resolutionNote,
       createdAt: createdAt,
     );
@@ -320,6 +339,21 @@ class _RiderRequestsScreenState extends State<RiderRequestsScreen> {
                     sheetContext,
                   ).textTheme.bodyMedium?.copyWith(height: 1.4),
                 ),
+                if (item.photoUrl != null &&
+                    (item.photoUrl!.startsWith('https://') ||
+                        item.photoUrl!.startsWith('http://'))) ...[
+                  const SizedBox(height: 12),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.network(
+                      item.photoUrl!,
+                      height: 180,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 TextField(
                   controller: noteController,
@@ -523,6 +557,34 @@ class _RiderRequestsScreenState extends State<RiderRequestsScreen> {
                         ),
                       ],
                     ),
+                    if (item.distanceLabel != null ||
+                        item.severity != null ||
+                        item.photoUrl != null) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          if (item.distanceLabel != null)
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              avatar: const Icon(Icons.near_me_outlined, size: 14),
+                              label: Text(item.distanceLabel!),
+                            ),
+                          if (item.severity != null)
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(item.severity!.toUpperCase()),
+                            ),
+                          if (item.photoUrl != null)
+                            const Chip(
+                              visualDensity: VisualDensity.compact,
+                              avatar: Icon(Icons.photo_outlined, size: 14),
+                              label: Text('Photo'),
+                            ),
+                        ],
+                      ),
+                    ],
                     if (item.locationText.isNotEmpty) ...[
                       const SizedBox(height: 6),
                       Text(
