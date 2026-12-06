@@ -54,6 +54,7 @@ dependencies:
   # WebSocket
   socket_io_client: ^2.0.0
   flutter_sound: ^9.30.0
+  image_picker: ^1.2.3
 
 dev_dependencies:
   flutter_test:

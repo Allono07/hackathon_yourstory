@@ -10,6 +10,9 @@ class ServiceRequest {
     required this.description,
     this.streetName,
     this.locality,
+    this.photoUrl,
+    this.severity,
+    this.duplicateOf,
     this.resolutionNote,
     this.createdAt,
     this.updatedAt,
@@ -24,6 +27,9 @@ class ServiceRequest {
       description: json['description']?.toString() ?? '',
       streetName: _cleanOptional(json['street_name']),
       locality: _cleanOptional(json['locality']),
+      photoUrl: _cleanOptional(json['photo_url']),
+      severity: _cleanOptional(json['severity']),
+      duplicateOf: _cleanOptional(json['duplicate_of']),
       resolutionNote: _cleanOptional(json['resolution_note']),
       createdAt: _parseDate(json['created_at']),
       updatedAt: _parseDate(json['updated_at']),
@@ -37,6 +43,9 @@ class ServiceRequest {
   final String description;
   final String? streetName;
   final String? locality;
+  final String? photoUrl;
+  final String? severity;
+  final String? duplicateOf;
   final String? resolutionNote;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -338,6 +347,35 @@ class _ServiceRequestsScreenState extends State<ServiceRequestsScreen> {
                   _StatusChip(status: item.status, label: item.statusLabel),
                 ],
               ),
+              if (item.severity != null ||
+                  item.photoUrl != null ||
+                  item.duplicateOf != null) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if (item.severity != null)
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(
+                          'Severity: ${item.severity!.toUpperCase()}',
+                        ),
+                      ),
+                    if (item.photoUrl != null)
+                      const Chip(
+                        visualDensity: VisualDensity.compact,
+                        avatar: Icon(Icons.photo_outlined, size: 15),
+                        label: Text('Photo attached'),
+                      ),
+                    if (item.duplicateOf != null)
+                      const Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('Linked duplicate'),
+                      ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 10),
               Text(
                 item.description,
@@ -364,7 +402,22 @@ class _ServiceRequestsScreenState extends State<ServiceRequestsScreen> {
                       ),
                     ),
                   ),
-                  if (item.resolutionNote != null) ...[
+                  if (item.photoUrl != null &&
+                    (item.photoUrl!.startsWith('https://') ||
+                        item.photoUrl!.startsWith('http://'))) ...[
+                  const SizedBox(height: 12),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Image.network(
+                      item.photoUrl!,
+                      height: 180,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                  ),
+                ],
+                if (item.resolutionNote != null) ...[
                     Icon(
                       Icons.comment_outlined,
                       size: 15,
@@ -474,6 +527,21 @@ class _ServiceRequestsScreenState extends State<ServiceRequestsScreen> {
                     Icons.check_circle_outline,
                     'Resolved',
                     _formatDate(item.resolvedAt) ?? '',
+                  ),
+                ],
+                if (item.photoUrl != null &&
+                    (item.photoUrl!.startsWith('https://') ||
+                        item.photoUrl!.startsWith('http://'))) ...[
+                  const SizedBox(height: 12),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Image.network(
+                      item.photoUrl!,
+                      height: 180,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
                   ),
                 ],
                 if (item.resolutionNote != null) ...[

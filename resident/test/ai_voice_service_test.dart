@@ -226,5 +226,67 @@ void main() {
         expect(latestSnapshot!.distanceMeters, 245);
       },
     );
+
+    test('emits ETA snapshot when getPredictedArrival tool runs and triagePhoto captures confirmation', () async {
+      AiEtaSnapshot? latestEta;
+      AiVoiceConfirmation? latestConfirmation;
+
+      final service = AiVoiceService(
+        onState: (_, _) {},
+        onTranscript: (_) {},
+        onConfirmation: (c) => latestConfirmation = c,
+        onMessage: (_, {isError}) {},
+        onEta: (eta) => latestEta = eta,
+      );
+      addTearDown(service.dispose);
+      service.configureTestTransport(
+        onSend: (_) {},
+        onApiRequest: (method, path, [body]) async {
+          if (path == '/api/ai/resident/tools/getPredictedArrival') {
+            return {
+              'data': {
+                'assigned': true,
+                'fresh': true,
+                'estimatedMinutes': 4,
+                'speedKmh': 18,
+                'historicalWindow': {'sampleCount': 5, 'label': '8:10 AM – 8:30 AM'},
+                'summary': 'KA-01-1234 is ~4 min away.',
+              },
+            };
+          }
+          if (path == '/api/ai/resident/triage-photo') {
+            return {
+              'data': {
+                'triage': {'category': 'OVERFLOWING_BIN', 'severity': 'high'},
+                'duplicates': [{'id': 'dup-1', 'distanceMeters': 25}],
+                'photoUrl': 'https://storage.example/test.jpg',
+                'requiresConfirmation': true,
+                'confirmation': {
+                  'id': '44444444-4444-4444-8444-444444444444',
+                  'summary': 'overflowing bin (high): Bin full near gate',
+                },
+              },
+            };
+          }
+          return {'data': {}};
+        },
+      );
+
+      service.handleServerMessageForTest({'setupComplete': {}});
+      service.handleServerMessageForTest({
+        'toolCall': {
+          'functionCalls': [
+            {'id': 'call-eta', 'name': 'getPredictedArrival', 'args': {}},
+          ],
+        },
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(latestEta?.estimatedMinutes, 4);
+      expect(latestEta?.historicalWindowLabel, '8:10 AM – 8:30 AM');
+
+      final triageRes = await service.triagePhoto(bytes: Uint8List.fromList([1, 2, 3]));
+      expect(triageRes['photoUrl'], 'https://storage.example/test.jpg');
+      expect(latestConfirmation?.id, '44444444-4444-4444-8444-444444444444');
+    });
   });
 }

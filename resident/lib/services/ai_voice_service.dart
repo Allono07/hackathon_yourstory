@@ -91,6 +91,41 @@ class AiVehicleMapSnapshot {
   }
 }
 
+class AiEtaSnapshot {
+  const AiEtaSnapshot({
+    required this.assigned,
+    required this.fresh,
+    required this.summary,
+    this.estimatedMinutes,
+    this.speedKmh,
+    this.historicalWindowLabel,
+    this.historicalSampleCount = 0,
+  });
+
+  final bool assigned;
+  final bool fresh;
+  final String summary;
+  final int? estimatedMinutes;
+  final int? speedKmh;
+  final String? historicalWindowLabel;
+  final int historicalSampleCount;
+
+  factory AiEtaSnapshot.fromJson(Map<String, dynamic> map) {
+    final hist = map['historicalWindow'] is Map
+        ? map['historicalWindow'] as Map
+        : const <dynamic, dynamic>{};
+    return AiEtaSnapshot(
+      assigned: map['assigned'] == true,
+      fresh: map['fresh'] == true,
+      summary: map['summary']?.toString().trim() ?? '',
+      estimatedMinutes: (map['estimatedMinutes'] as num?)?.round(),
+      speedKmh: (map['speedKmh'] as num?)?.round(),
+      historicalWindowLabel: hist['label']?.toString().trim(),
+      historicalSampleCount: (hist['sampleCount'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 class AiVoiceService {
   AiVoiceService({
     required this.onState,
@@ -98,6 +133,7 @@ class AiVoiceService {
     required this.onConfirmation,
     required this.onMessage,
     this.onVehicleStatus,
+    this.onEta,
   });
 
   static const MethodChannel _audioMethodChannel = MethodChannel(
@@ -112,6 +148,7 @@ class AiVoiceService {
   final void Function(AiVoiceConfirmation? confirmation) onConfirmation;
   final void Function(String message, {bool? isError}) onMessage;
   final void Function(AiVehicleMapSnapshot snapshot)? onVehicleStatus;
+  final void Function(AiEtaSnapshot eta)? onEta;
 
   StreamSubscription<dynamic>? _microphoneSubscription;
   WebSocket? _socket;
@@ -586,6 +623,7 @@ class AiVoiceService {
         } else if (name == 'cancelPreparedAction') {
           response = await _cancel(args['confirmationId']?.toString());
         } else if (name == 'getVehicleStatus' ||
+            name == 'getPredictedArrival' ||
             name == 'prepareMissedCollectionReport') {
           final apiOverride = _apiOverride;
           final result = apiOverride != null
@@ -605,6 +643,10 @@ class AiVoiceService {
               AiVehicleMapSnapshot.fromToolResponse(
                 Map<String, dynamic>.from(response),
               ),
+            );
+          } else if (name == 'getPredictedArrival' && response is Map) {
+            onEta?.call(
+              AiEtaSnapshot.fromJson(Map<String, dynamic>.from(response)),
             );
           }
           _capturePreparedAction(response);
@@ -645,6 +687,44 @@ class AiVoiceService {
     );
     _lastFinalUtterance = '';
     onConfirmation(_pendingConfirmation);
+  }
+
+  Future<AiEtaSnapshot> fetchEta() async {
+    final apiOverride = _apiOverride;
+    final result = apiOverride != null
+        ? await apiOverride('GET', '/api/ai/resident/eta')
+        : await ApiService.request('GET', '/api/ai/resident/eta');
+    final data = result['data'] is Map
+        ? Map<String, dynamic>.from(result['data'] as Map)
+        : <String, dynamic>{};
+    final eta = AiEtaSnapshot.fromJson(data);
+    onEta?.call(eta);
+    return eta;
+  }
+
+  Future<Map<String, dynamic>> triagePhoto({
+    required Uint8List bytes,
+    String mimeType = 'image/jpeg',
+    String notes = '',
+  }) async {
+    final body = {
+      'imageBase64': base64Encode(bytes),
+      'mimeType': mimeType,
+      if (notes.trim().isNotEmpty) 'notes': notes.trim(),
+    };
+    final apiOverride = _apiOverride;
+    final result = apiOverride != null
+        ? await apiOverride('POST', '/api/ai/resident/triage-photo', body)
+        : await ApiService.request(
+            'POST',
+            '/api/ai/resident/triage-photo',
+            body,
+          );
+    final data = result['data'] is Map
+        ? Map<String, dynamic>.from(result['data'] as Map)
+        : <String, dynamic>{};
+    _capturePreparedAction(data);
+    return data;
   }
 
   Future<Map<String, dynamic>> confirmByTap() async {

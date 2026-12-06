@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 import '../services/ai_voice_service.dart';
 
@@ -21,6 +23,11 @@ class _AiVoiceScreenState extends State<AiVoiceScreen>
   String _detail = 'Preparing your private voice session…';
   AiVoiceConfirmation? _confirmation;
   AiVehicleMapSnapshot? _vehicleSnapshot;
+  AiEtaSnapshot? _etaSnapshot;
+  Uint8List? _selectedPhotoBytes;
+  Map<String, dynamic>? _photoTriageResult;
+  bool _triagingPhoto = false;
+  bool _checkingEta = false;
   final List<_TranscriptLine> _transcript = [];
   bool _submitting = false;
 
@@ -54,6 +61,9 @@ class _AiVoiceScreenState extends State<AiVoiceScreen>
             _fitVehicleMap(snapshot);
           });
         }
+      },
+      onEta: (eta) {
+        if (mounted) setState(() => _etaSnapshot = eta);
       },
       onMessage: (message, {isError = false}) {
         if (!mounted) return;
@@ -105,6 +115,52 @@ class _AiVoiceScreenState extends State<AiVoiceScreen>
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _checkEta() async {
+    if (_checkingEta) return;
+    setState(() => _checkingEta = true);
+    try {
+      await _voice.fetchEta();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _checkingEta = false);
+    }
+  }
+
+  Future<void> _pickAndTriagePhoto(ImageSource source) async {
+    if (_triagingPhoto) return;
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: source,
+        maxWidth: 1280,
+        imageQuality: 80,
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      setState(() {
+        _triagingPhoto = true;
+        _selectedPhotoBytes = bytes;
+        _photoTriageResult = null;
+      });
+      final result = await _voice.triagePhoto(bytes: bytes);
+      if (!mounted) return;
+      setState(() => _photoTriageResult = result);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _triagingPhoto = false);
     }
   }
 
@@ -317,6 +373,45 @@ class _AiVoiceScreenState extends State<AiVoiceScreen>
                       ],
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _checkingEta ? null : _checkEta,
+                        icon: const Icon(Icons.schedule_rounded, size: 18),
+                        label: Text(
+                          _checkingEta ? 'Checking ETA…' : 'Check arrival ETA',
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _triagingPhoto
+                            ? null
+                            : () => _pickAndTriagePhoto(ImageSource.camera),
+                        icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                        label: Text(
+                          _triagingPhoto ? 'Analyzing photo…' : 'Camera report',
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _triagingPhoto
+                            ? null
+                            : () => _pickAndTriagePhoto(ImageSource.gallery),
+                        icon: const Icon(Icons.photo_library_outlined, size: 18),
+                        label: const Text('Gallery'),
+                      ),
+                    ],
+                  ),
+                  if (_selectedPhotoBytes != null ||
+                      _photoTriageResult != null) ...[
+                    const SizedBox(height: 14),
+                    _photoTriageCard(scheme),
+                  ],
+                  if (_etaSnapshot != null) ...[
+                    const SizedBox(height: 14),
+                    _etaCard(scheme),
+                  ],
                   if (_confirmation != null) ...[
                     const SizedBox(height: 14),
                     _confirmationCard(scheme),
@@ -385,6 +480,154 @@ class _AiVoiceScreenState extends State<AiVoiceScreen>
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _etaCard(ColorScheme scheme) {
+    final eta = _etaSnapshot!;
+    final title = !eta.assigned
+        ? 'No assigned vehicle yet'
+        : (eta.fresh && eta.estimatedMinutes != null)
+        ? 'Arriving in ~${eta.estimatedMinutes} min'
+        : 'Waiting for active movement';
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.schedule_rounded, color: scheme.primary, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  title,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                ),
+              ),
+              if (eta.historicalWindowLabel != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.primaryContainer.withValues(alpha: .6),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    'Usual ${eta.historicalWindowLabel}',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (eta.summary.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              eta.summary,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _photoTriageCard(ColorScheme scheme) {
+    final triage = _photoTriageResult?['triage'] is Map
+        ? _photoTriageResult!['triage'] as Map
+        : null;
+    final duplicates = _photoTriageResult?['duplicates'] is List
+        ? _photoTriageResult!['duplicates'] as List
+        : const [];
+    final severity = triage?['severity']?.toString().toUpperCase();
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.photo_camera_outlined, color: scheme.primary, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _triagingPhoto
+                      ? 'Analyzing photo & uploading…'
+                      : 'Photo issue triage',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                ),
+              ),
+              if (severity != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withValues(alpha: .22),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    severity,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (_selectedPhotoBytes != null) ...[
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: Image.memory(
+                _selectedPhotoBytes!,
+                height: 150,
+                width: double.infinity,
+                fit: BoxFit.cover,
+              ),
+            ),
+          ],
+          if (duplicates.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.amber.withValues(alpha: .16),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.amber.shade700),
+              ),
+              child: Text(
+                'Duplicate alert: An open report already exists ${(duplicates.first as Map)['distanceMeters'] ?? '?'} m away. Submitting will link this photo to it.',
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
