@@ -1,0 +1,230 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:resident_app/services/ai_voice_service.dart';
+
+void main() {
+  group('AiVoiceService full-duplex voice and barge-in', () {
+    test(
+      'streams microphone audio continuously across turns and while assistant speaks',
+      () async {
+        final states = <AiVoiceState>[];
+        final transcripts = <AiVoiceTranscript>[];
+        final sent = <Map<String, dynamic>>[];
+
+        final service = AiVoiceService(
+          onState: (state, _) => states.add(state),
+          onTranscript: transcripts.add,
+          onConfirmation: (_) {},
+          onMessage: (_, {isError}) {},
+        );
+        addTearDown(service.dispose);
+        service.configureTestTransport(onSend: sent.add);
+
+        service.handleServerMessageForTest({'setupComplete': {}});
+        expect(states.last, AiVoiceState.listening);
+
+        // Turn 1 user audio.
+        final chunk1 = Uint8List.fromList([1, 2, 3, 4]);
+        service.handleMicrophoneChunkForTest(chunk1);
+        expect(sent.length, 1);
+        expect(sent.last['realtimeInput']?['audio']?['data'], base64Encode(chunk1));
+
+        // Assistant responds with audio + transcription.
+        final silentPcm = base64Encode(Uint8List(960));
+        service.handleServerMessageForTest({
+          'serverContent': {
+            'outputTranscription': {'text': 'Hello there!'},
+            'modelTurn': {
+              'parts': [
+                {
+                  'inlineData': {
+                    'mimeType': 'audio/pcm;rate=24000',
+                    'data': silentPcm,
+                  },
+                },
+              ],
+            },
+          },
+        });
+
+        expect(service.isAssistantSpeaking, isTrue);
+        expect(states.last, AiVoiceState.speaking);
+
+        // Full-duplex: mic keeps streaming during assistant playback so user can
+        // interrupt hands-free by speaking anytime.
+        final bargeInChunk = Uint8List.fromList([7, 8, 9, 10]);
+        service.handleMicrophoneChunkForTest(bargeInChunk);
+        expect(
+          sent.last['realtimeInput']?['audio']?['data'],
+          base64Encode(bargeInChunk),
+        );
+
+        // Turn completes normally.
+        service.handleServerMessageForTest({
+          'serverContent': {'turnComplete': true},
+        });
+
+        // Delayed final transcription must not stall return to listening.
+        service.handleServerMessageForTest({
+          'serverContent': {
+            'inputTranscription': {'text': 'Hello', 'finished': true},
+          },
+        });
+
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+
+        expect(service.isAssistantSpeaking, isFalse);
+        expect(states.last, AiVoiceState.listening);
+
+        // Turn 2 audio continues streaming.
+        final chunk2 = Uint8List.fromList([5, 6, 7, 8]);
+        service.handleMicrophoneChunkForTest(chunk2);
+        expect(
+          sent.last['realtimeInput']?['audio']?['data'],
+          base64Encode(chunk2),
+        );
+      },
+    );
+
+    test(
+      'immediately clears speaking state on Gemini interrupted barge-in',
+      () async {
+        final states = <AiVoiceState>[];
+        final sent = <Map<String, dynamic>>[];
+
+        final service = AiVoiceService(
+          onState: (state, _) => states.add(state),
+          onTranscript: (_) {},
+          onConfirmation: (_) {},
+          onMessage: (_, {isError}) {},
+        );
+        addTearDown(service.dispose);
+        service.configureTestTransport(onSend: sent.add);
+
+        service.handleServerMessageForTest({'setupComplete': {}});
+        service.handleServerMessageForTest({
+          'serverContent': {
+            'outputTranscription': {'text': 'Speaking...'},
+          },
+        });
+        expect(service.isAssistantSpeaking, isTrue);
+        expect(states.last, AiVoiceState.speaking);
+
+        service.handleServerMessageForTest({
+          'serverContent': {'interrupted': true, 'turnComplete': true},
+        });
+
+        expect(service.isAssistantSpeaking, isFalse);
+        expect(states.last, AiVoiceState.listening);
+
+        final chunk = Uint8List.fromList([9, 10, 11, 12]);
+        service.handleMicrophoneChunkForTest(chunk);
+        expect(
+          sent.last['realtimeInput']?['audio']?['data'],
+          base64Encode(chunk),
+        );
+      },
+    );
+
+    test('resumes listening when a tool call is cancelled', () async {
+      final states = <AiVoiceState>[];
+      final sent = <Map<String, dynamic>>[];
+
+      final service = AiVoiceService(
+        onState: (state, _) => states.add(state),
+        onTranscript: (_) {},
+        onConfirmation: (_) {},
+        onMessage: (_, {isError}) {},
+      );
+      addTearDown(service.dispose);
+      service.configureTestTransport(onSend: sent.add);
+
+      service.handleServerMessageForTest({'setupComplete': {}});
+      service.handleServerMessageForTest({
+        'toolCall': {
+          'functionCalls': [
+            {'id': 'call-1', 'name': 'unknownTool', 'args': {}},
+          ],
+        },
+      });
+
+      service.handleServerMessageForTest({
+        'toolCallCancellation': {
+          'ids': ['call-1'],
+        },
+      });
+
+      expect(states.last, AiVoiceState.listening);
+
+      final chunk = Uint8List.fromList([13, 14, 15, 16]);
+      service.handleMicrophoneChunkForTest(chunk);
+      expect(
+        sent.last['realtimeInput']?['audio']?['data'],
+        base64Encode(chunk),
+      );
+    });
+
+    test(
+      'emits map snapshot with user and rider coordinates when getVehicleStatus runs',
+      () async {
+        AiVehicleMapSnapshot? latestSnapshot;
+        final sent = <Map<String, dynamic>>[];
+
+        final service = AiVoiceService(
+          onState: (_, _) {},
+          onTranscript: (_) {},
+          onConfirmation: (_) {},
+          onMessage: (_, {isError}) {},
+          onVehicleStatus: (snapshot) => latestSnapshot = snapshot,
+        );
+        addTearDown(service.dispose);
+        service.configureTestTransport(
+          onSend: sent.add,
+          onApiRequest: (method, path, [body]) async {
+            if (path == '/api/ai/resident/tools/getVehicleStatus') {
+              return {
+                'data': {
+                  'assigned': true,
+                  'fresh': true,
+                  'distanceMeters': 245,
+                  'resident': {
+                    'latitude': 12.933,
+                    'longitude': 77.605,
+                    'street': '12th Main',
+                    'locality': 'SG Palya',
+                  },
+                  'vehicle': {
+                    'riderId': 'rider-1',
+                    'riderName': 'Ramesh',
+                    'vehicleNumber': 'KA-01-1111',
+                  },
+                  'location': {'latitude': 12.935, 'longitude': 77.606},
+                },
+              };
+            }
+            return {'data': {}};
+          },
+        );
+
+        service.handleServerMessageForTest({'setupComplete': {}});
+        service.handleServerMessageForTest({
+          'toolCall': {
+            'functionCalls': [
+              {'id': 'call-map', 'name': 'getVehicleStatus', 'args': {}},
+            ],
+          },
+        });
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(latestSnapshot, isNotNull);
+        expect(latestSnapshot!.assigned, isTrue);
+        expect(latestSnapshot!.residentLat, 12.933);
+        expect(latestSnapshot!.riderLat, 12.935);
+        expect(latestSnapshot!.vehicleNumber, 'KA-01-1111');
+        expect(latestSnapshot!.distanceMeters, 245);
+      },
+    );
+  });
+}
