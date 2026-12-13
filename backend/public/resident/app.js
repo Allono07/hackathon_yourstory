@@ -1,6 +1,19 @@
 import * as L from 'leaflet';
 import { maplibreGL } from 'https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/dist/leaflet-maplibre-gl.mjs';
 import { initResidentAi } from './aiAssistant.js';
+import {
+  NOTIF_FILTER_ALL,
+  countUnreadNotifications,
+  createNotificationStorage,
+  describeTodayStatus,
+  filterByCategoryTab,
+  filterVisibleNotifications,
+  formatNotificationTimestamp,
+  getCategoryLabel,
+  getDeliveryStatusLabel,
+  mapRequestsToFallbackNotifications,
+  mergeNotifications,
+} from './notificationsCore.js';
 
 'use strict';
 const $ = id => document.getElementById(id);
@@ -61,15 +74,17 @@ async function busy(element, action) {
 }
 function show(page) {
   $('app').dataset.page=page;
-  for (const [id,target] of [['dashboardNav','home'],['trackingNav','live'],['aiNav','ai'],['reportsNav','reports'],['accountNav','profile']]) {
+  for (const [id,target] of [['dashboardNav','home'],['trackingNav','live'],['notificationsNav','notifications'],['aiNav','ai'],['reportsNav','reports'],['accountNav','profile']]) {
     $(id).disabled=!profile && target!=='profile';
     if(target===page) $(id).setAttribute('aria-current','page'); else $(id).removeAttribute('aria-current');
   }
   if(page !== 'live') {socket?.disconnect(); socket=null;}
   if(page !== 'ai') {residentAi?.stop(false);}
-  ['startup','login','home','profile','live','ai','reports'].forEach(id => $(id).hidden=id!==page);
+  ['startup','login','home','profile','live','notifications','ai','reports'].forEach(id => $(id).hidden=id!==page);
   $('profileNav').hidden=!profile || page!=='home';
   $('settingsBack').hidden=!profile || page==='home' || page==='login';
+  $('headerNotifsBtn').hidden=!profile || page==='login' || page==='startup';
+  $('headerNotifsBtn').setAttribute('aria-pressed', String(page==='notifications'));
   $('headerAiBtn').hidden=!profile || page==='login' || page==='startup';
   $('headerAiBtn').setAttribute('aria-pressed', String(page==='ai'));
   message();
@@ -91,9 +106,10 @@ function show(page) {
   }
   window.scrollTo(0,0);
   requestAnimationFrame(() => {
-    if(page==='home') map('homeMap',[profile.latitude,profile.longitude]);
+    if(page==='home') { map('homeMap',[profile.latitude,profile.longitude]); refreshUnreadBadge({queryRemote:!notifData}); }
     if(page==='profile'&&!$('locationEditor').hidden) map('editMap',point,true);
     if(page==='live') {map('liveMap',[profile.latitude,profile.longitude]); connect();}
+    if(page==='notifications') loadNotificationCenter();
     if(page==='ai') residentAi?.refreshMapSize();
     if(page==='reports') loadReports();
   });
@@ -128,7 +144,7 @@ function renderHome() {
   $('calls').checked=profile.webCallsEnabled===true;
   show('home');
 }
-async function loadProfile() {profile=(await api('/api/me',undefined,'GET')).data; if(profile) renderHome();else show('profile');}
+async function loadProfile() {profile=(await api('/api/me',undefined,'GET')).data; if(profile) { renderHome(); refreshUnreadBadge({queryRemote:true}); } else show('profile');}
 function phone() {return '+91'+$('phone').value.trim();}
 let resendTimer=null;
 const otpAttemptKey='residentOtpAttempt',otpClientKey='residentOtpClientId';
@@ -321,6 +337,7 @@ async function getFirebaseMessaging(){
     const messaging=window.firebase.messaging(app);
     messaging.onMessage(async payload=>{
       const note=payload.notification||payload.data||{};
+      recordIncomingPush({...(payload.data||{}),title:note.title||'',body:note.body||''});
       if(Notification.permission==='granted'&&note.title){
         try {
           const registration=await firebaseServiceWorkerRegistration();
@@ -384,7 +401,7 @@ $('confirmLogout').onclick=async()=>{
   try{
     await residentAi?.stop(false);
     await api('/auth/v1/logout',{});
-    remember(null);profile=null;$('otp').value='';
+    remember(null);profile=null;notifData=null;updateUnreadBadges(0);$('otp').value='';
     $('phoneForm').hidden=false;$('otpForm').hidden=true;
     logoutDialog.close();show('login');$('phone').focus();
   }catch(error){
@@ -458,6 +475,338 @@ function formatReportCategory(value){
 function formatReportStatus(value){
   return String(value||'open').toLowerCase().replaceAll('_',' ');
 }
+
+const notifStorage = createNotificationStorage(() => profile?.id);
+let notifFilter = NOTIF_FILTER_ALL;
+let notifData = null;
+let selectedDetailItem = null;
+
+function notifGlyph(type) {
+  switch (type) {
+    case 'waste_collection_completed': return '✓';
+    case 'waste_admin_broadcast': return '📢';
+    case 'waste_route_issue': return '⚠';
+    case 'automated_call': return '☎';
+    case 'service_request_update': return '📋';
+    default: return '🚚';
+  }
+}
+
+function updateUnreadBadges(count) {
+  const safeCount = Math.max(0, Number(count) || 0);
+  const label = safeCount > 99 ? '99+' : String(safeCount);
+  for (const id of ['headerNotifsBadge', 'navNotifsBadge', 'homeNotifsBadge']) {
+    const el = $(id);
+    if (!el) continue;
+    el.textContent = label;
+    el.hidden = safeCount <= 0;
+  }
+  const headerBtn = $('headerNotifsBtn');
+  if (headerBtn) {
+    headerBtn.setAttribute('aria-label', safeCount > 0 ? `Notifications, ${safeCount} unread` : 'Notifications');
+  }
+}
+
+async function fetchNotificationCenterData() {
+  const localItems = notifStorage.readLocalHistory();
+  const prefs = notifStorage.readPrefs();
+  try {
+    const res = await api('/api/me/notifications', undefined, 'GET');
+    const data = res?.data || {};
+    const remoteItems = Array.isArray(data.notifications) ? data.notifications : [];
+    const visible = filterVisibleNotifications(mergeNotifications(remoteItems, localItems), prefs);
+    return { status: data.status || {}, notifications: visible };
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    const [vehicleRes, etaRes, reqRes] = await Promise.allSettled([
+      api('/api/ai/resident/vehicle-status', undefined, 'GET'),
+      api('/api/ai/resident/eta', undefined, 'GET'),
+      api('/api/ai/resident/requests', undefined, 'GET'),
+    ]);
+    const v = vehicleRes.status === 'fulfilled' ? (vehicleRes.value?.data || {}) : {};
+    const e = etaRes.status === 'fulfilled' ? (etaRes.value?.data || {}) : {};
+    const reqs = reqRes.status === 'fulfilled' && Array.isArray(reqRes.value?.data) ? reqRes.value.data : [];
+    const fallbackItems = mapRequestsToFallbackNotifications(reqs);
+    const visible = filterVisibleNotifications(mergeNotifications(fallbackItems, localItems), prefs);
+    return {
+      status: {
+        assigned: v.assigned === true,
+        riderName: v.vehicle?.riderName || '',
+        vehicleNumber: v.vehicle?.vehicleNumber || '',
+        vehicleStatus: v.status || 'unassigned',
+        fresh: v.fresh === true,
+        distanceMeters: v.distanceMeters ?? null,
+        estimatedMinutes: Number.isFinite(e.estimatedMinutes) ? Math.round(e.estimatedMinutes) : null,
+        arrivalWindowLabel: e.historicalWindow?.label || null,
+        activeRequestsCount: reqs.filter((r) => ['open', 'acknowledged', 'in_progress'].includes(String(r.status || '').toLowerCase())).length,
+      },
+      notifications: visible,
+    };
+  }
+}
+
+async function refreshUnreadBadge({ queryRemote = false } = {}) {
+  if (!session || !profile) { updateUnreadBadges(0); return; }
+  try {
+    const prefs = notifStorage.readPrefs();
+    let items;
+    if (queryRemote) {
+      const res = await fetchNotificationCenterData();
+      notifData = res;
+      items = res.notifications;
+    } else {
+      items = filterVisibleNotifications(notifStorage.readLocalHistory(), prefs);
+    }
+    updateUnreadBadges(countUnreadNotifications(items, prefs.lastSeenMs));
+  } catch {}
+}
+
+function recordIncomingPush(payload) {
+  if (!payload || (!payload.title && !payload.type)) return;
+  notifStorage.recordIncoming(payload);
+  if (!$('notifications').hidden) {
+    loadNotificationCenter({ keepExisting: true });
+  } else {
+    const prefs = notifStorage.readPrefs();
+    const visible = filterVisibleNotifications(notifStorage.readLocalHistory(), prefs);
+    updateUnreadBadges(countUnreadNotifications(visible, prefs.lastSeenMs));
+  }
+}
+
+if ('BroadcastChannel' in window) {
+  try {
+    const notifChannel = new BroadcastChannel('trashbuddy-notifications');
+    notifChannel.addEventListener('message', (event) => recordIncomingPush(event.data));
+  } catch {}
+}
+
+function renderNotifsStatus(status = {}) {
+  const card = $('notifsStatusCard');
+  if (!card) return;
+  const info = describeTodayStatus(status);
+  card.dataset.tone = info.tone;
+  const iconEl = $('notifsStatusIcon');
+  iconEl.textContent = info.tone === 'collected' ? '✓' : info.tone === 'issue' ? '⚠' : info.tone === 'scheduled' ? '🕒' : '🚚';
+  $('notifsStatusHeadline').textContent = info.headline;
+  const rowsEl = $('notifsStatusRows');
+  rowsEl.replaceChildren();
+  const rows = [];
+  const assignedParts = [status.vehicleNumber, status.riderName].filter(Boolean);
+  if (assignedParts.length) rows.push(`Assigned: ${assignedParts.join(' • ')}`);
+  if (status.fresh && status.distanceMeters != null) rows.push(`Distance: ${Math.round(status.distanceMeters)} m away`);
+  if (status.arrivalWindowLabel) rows.push(`Typical window: ${status.arrivalWindowLabel}`);
+  if (status.routeIssueToday?.note) rows.push(`Issue note: ${status.routeIssueToday.note}`);
+  rowsEl.hidden = rows.length === 0;
+  for (const text of rows) {
+    const span = document.createElement('span');
+    span.textContent = text;
+    rowsEl.append(span);
+  }
+  const active = Number(status.activeRequestsCount) || 0;
+  $('notifsReportsBtn').textContent = active > 0 ? `My reports (${active} active)` : 'My reports';
+  card.hidden = false;
+}
+
+function renderNotificationsList() {
+  const list = $('notifsList');
+  const empty = $('notifsEmpty');
+  const clearBtn = $('notifsClearBtn');
+  const all = notifData?.notifications || [];
+  clearBtn.hidden = all.length === 0;
+  const filtered = filterByCategoryTab(all, notifFilter);
+  list.replaceChildren();
+  empty.hidden = filtered.length > 0;
+
+  for (const item of filtered) {
+    const li = document.createElement('li');
+    li.className = 'card notif-card';
+
+    const mainBtn = document.createElement('button');
+    mainBtn.type = 'button';
+    mainBtn.className = 'notif-card-main';
+    mainBtn.addEventListener('click', () => openNotifDetail(item));
+
+    const glyph = document.createElement('span');
+    glyph.className = 'notif-card-glyph';
+    glyph.setAttribute('aria-hidden', 'true');
+    glyph.textContent = notifGlyph(item.type);
+
+    const body = document.createElement('span');
+    body.className = 'notif-card-body';
+
+    const badges = document.createElement('span');
+    badges.className = 'notif-card-badges';
+    const catPill = document.createElement('span');
+    catPill.className = 'status-pill is-acknowledged';
+    catPill.textContent = getCategoryLabel(item.type);
+    const statusPill = document.createElement('span');
+    statusPill.className = 'status-pill';
+    statusPill.textContent = getDeliveryStatusLabel(item.deliveryStatus);
+    badges.append(catPill, statusPill);
+    const ts = formatNotificationTimestamp(item.createdAt);
+    if (ts) {
+      const timeSpan = document.createElement('span');
+      timeSpan.className = 'notif-card-time';
+      timeSpan.textContent = ts;
+      badges.append(timeSpan);
+    }
+
+    const titleEl = document.createElement('strong');
+    titleEl.className = 'notif-card-title';
+    titleEl.textContent = item.title;
+    body.append(badges, titleEl);
+
+    if (item.body) {
+      const textEl = document.createElement('p');
+      textEl.className = 'notif-card-text';
+      textEl.textContent = item.body;
+      body.append(textEl);
+    }
+    if (item.street) {
+      const streetEl = document.createElement('span');
+      streetEl.className = 'notif-card-street';
+      streetEl.textContent = `📍 ${item.street}`;
+      body.append(streetEl);
+    }
+
+    mainBtn.append(glyph, body);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'notif-remove-btn';
+    removeBtn.setAttribute('aria-label', `Remove notification: ${item.title}`);
+    removeBtn.textContent = '×';
+    removeBtn.addEventListener('click', () => removeSingleNotification(item));
+
+    li.append(mainBtn, removeBtn);
+    list.append(li);
+  }
+}
+
+function openNotifDetail(item) {
+  selectedDetailItem = item;
+  $('notifDetailCategory').textContent = getCategoryLabel(item.type);
+  $('notifDetailStatus').textContent = `Status: ${getDeliveryStatusLabel(item.deliveryStatus)}`;
+  $('notifDetailTitle').textContent = item.title;
+  const streetEl = $('notifDetailStreet');
+  streetEl.textContent = item.street ? `Location: ${item.street}` : '';
+  streetEl.hidden = !item.street;
+  $('notifDetailBody').textContent = item.body || 'No additional details.';
+  const reasonEl = $('notifDetailReason');
+  const showReason = Boolean(item.reason && item.reason !== item.body);
+  reasonEl.textContent = showReason ? `Note: ${item.reason}` : '';
+  reasonEl.hidden = !showReason;
+  const timeEl = $('notifDetailTime');
+  const fullTs = formatNotificationTimestamp(item.createdAt, { full: true });
+  timeEl.textContent = fullTs ? `Received: ${fullTs}` : '';
+  timeEl.hidden = !fullTs;
+  const dlg = $('notifDetailDialog');
+  if (!dlg.open) dlg.showModal();
+}
+
+function removeSingleNotification(item) {
+  notifStorage.removeItem(item);
+  if (notifData) {
+    notifData = {
+      ...notifData,
+      notifications: notifData.notifications.filter((n) => n.id !== item.id),
+    };
+  }
+  renderNotificationsList();
+  refreshUnreadBadge();
+}
+
+async function loadNotificationCenter({ keepExisting = false } = {}) {
+  const loading = $('notifsLoading'), errBox = $('notifsError'), list = $('notifsList'), empty = $('notifsEmpty');
+  errBox.hidden = true;
+  if (!keepExisting || !notifData) {
+    loading.hidden = false;
+    empty.hidden = true;
+    list.replaceChildren();
+    $('notifsStatusCard').hidden = true;
+  }
+  try {
+    notifData = await fetchNotificationCenterData();
+    notifStorage.markAllRead(notifData.notifications);
+    updateUnreadBadges(0);
+    renderNotifsStatus(notifData.status);
+    renderNotificationsList();
+  } catch (error) {
+    $('notifsErrorText').textContent = error.message || 'Could not load notifications.';
+    errBox.hidden = false;
+  } finally {
+    loading.hidden = true;
+  }
+}
+
+function enableClosedByFallback(dialog) {
+  if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
+  const outside = (e) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let pressedOutside = false;
+  dialog.addEventListener('pointerdown', (e) => { pressedOutside = outside(e); });
+  dialog.addEventListener('pointerup', (e) => { if (pressedOutside && outside(e)) dialog.close(); });
+}
+enableClosedByFallback($('notifDetailDialog'));
+enableClosedByFallback($('clearNotifsDialog'));
+
+const notifTabsList = [...document.querySelectorAll('#notifsTabs button[role="tab"]')];
+function selectNotifTab(tab) {
+  notifFilter = tab.dataset.filter || NOTIF_FILTER_ALL;
+  for (const t of notifTabsList) {
+    const on = t === tab;
+    t.setAttribute('aria-selected', String(on));
+    t.tabIndex = on ? 0 : -1;
+  }
+  $('notifsList').setAttribute('aria-labelledby', tab.id);
+  tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  renderNotificationsList();
+}
+notifTabsList.forEach((tab, idx) => {
+  tab.addEventListener('click', () => selectNotifTab(tab));
+  tab.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      const next = notifTabsList[(idx + 1) % notifTabsList.length];
+      next.focus();
+      selectNotifTab(next);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const prev = notifTabsList[(idx - 1 + notifTabsList.length) % notifTabsList.length];
+      prev.focus();
+      selectNotifTab(prev);
+    }
+  });
+});
+
+$('notifDetailRemove').onclick = () => {
+  const item = selectedDetailItem;
+  $('notifDetailDialog').close();
+  if (item) removeSingleNotification(item);
+};
+$('notifDetailDialog').addEventListener('close', () => {
+  $('notifDetailDialog').returnValue = '';
+  selectedDetailItem = null;
+});
+$('notifsClearBtn').onclick = () => {
+  if (!notifData?.notifications?.length) return;
+  const dlg = $('clearNotifsDialog');
+  if (!dlg.open) dlg.showModal();
+};
+$('confirmClearNotifs').onclick = () => {
+  if (notifData?.notifications) {
+    notifStorage.clearAll(notifData.notifications);
+    notifData = { ...notifData, notifications: [] };
+  }
+  $('clearNotifsDialog').close();
+  renderNotificationsList();
+  updateUnreadBadges(0);
+};
+$('clearNotifsDialog').addEventListener('close', () => {
+  $('clearNotifsDialog').returnValue = '';
+});
 async function loadReports(){
   const list=$('reportsList'),loading=$('reportsLoading'),errBox=$('reportsError'),empty=$('reportsEmpty');
   loading.hidden=false;errBox.hidden=true;empty.hidden=true;list.replaceChildren();
@@ -510,7 +859,7 @@ async function loadReports(){
     errBox.hidden=false;
   }finally{loading.hidden=true;}
 }
-residentAi=initResidentAi({$,api,L,maplibreGL,show,message,getProfile:()=>profile,onReportSubmitted:()=>{if(!$('reports').hidden)return loadReports();}});
+residentAi=initResidentAi({$,api,L,maplibreGL,show,message,getProfile:()=>profile,onReportSubmitted:()=>{refreshUnreadBadge({queryRemote:true});if(!$('reports').hidden)return loadReports();}});
 let restoringSession=false;
 async function restoreSavedSession(){
   if(restoringSession)return;
@@ -556,13 +905,20 @@ systemTheme.addEventListener('change',applyTheme);applyTheme();
 
 $('dashboardNav').onclick=()=>renderHome();
 $('trackingNav').onclick=()=>show('live');
+$('notificationsNav').onclick=()=>show('notifications');
 $('aiNav').onclick=()=>show('ai');
 $('reportsNav').onclick=()=>show('reports');
 $('accountNav').onclick=()=>show('profile');
+$('headerNotifsBtn').onclick=()=>show('notifications');
 $('headerAiBtn').onclick=()=>show('ai');
 $('homeAiBtn').onclick=()=>show('ai');
 $('homeReportsBtn').onclick=()=>show('reports');
+$('homeNotifsBtn').onclick=()=>show('notifications');
 $('profileReportsBtn').onclick=()=>show('reports');
+$('profileNotifsBtn').onclick=()=>show('notifications');
+$('notifsReportsBtn').onclick=()=>show('reports');
+$('notifsRefresh').onclick=()=>loadNotificationCenter();
+$('notifsRetry').onclick=()=>loadNotificationCenter();
 $('aiViewReportsBtn').onclick=()=>show('reports');
 $('reportsAskAiBtn').onclick=()=>show('ai');
 $('reportsRefresh').onclick=()=>loadReports();

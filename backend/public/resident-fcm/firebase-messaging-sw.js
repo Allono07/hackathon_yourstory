@@ -21,6 +21,13 @@ async function initializeMessaging() {
   messaging = firebase.messaging(app);
   messaging.onBackgroundMessage(payload => {
     const note = payload.notification || payload.data || {};
+    if ('BroadcastChannel' in self) {
+      try {
+        const ch = new BroadcastChannel('trashbuddy-notifications');
+        ch.postMessage({ ...(payload.data || {}), title: note.title || '', body: note.body || '' });
+        ch.close();
+      } catch (_) {}
+    }
     if (!note.title) return;
     return self.registration.showNotification(note.title, {
       body: note.body || '',
