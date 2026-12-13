@@ -1,5 +1,6 @@
 const geolib = require("geolib");
 const photoTriage = require("./photoTriageService");
+const { SUPPORT_WHATSAPP, ADMIN_NOTIFY_EMAIL } = require("../config/constants");
 
 const GEMINI_TOKEN_URL =
   "https://generativelanguage.googleapis.com/v1beta/auth_tokens";
@@ -117,6 +118,12 @@ const SIM_TOOLS = {
       "Return live simulated platform analytics: total users, residents, riders, online tracking status, zones, and service request breakdown.",
     parameters: { type: "OBJECT", properties: {}, required: [] },
   },
+  getSimulationDetails: {
+    name: "getSimulationDetails",
+    description:
+      "Return detailed simulation records (zones, per-rider street progress, all riderStreets, and serviceRequests) to answer specific ad-hoc admin questions.",
+    parameters: { type: "OBJECT", properties: {}, required: [] },
+  },
 };
 
 function declarationsForRole(role) {
@@ -141,17 +148,22 @@ function declarationsForRole(role) {
       SIM_TOOLS.cancelPreparedAction,
     ];
   }
-  return [SIM_TOOLS.getAdminAnalytics];
+  return [SIM_TOOLS.getAdminAnalytics, SIM_TOOLS.getSimulationDetails];
+}
+
+function supportContactLine() {
+  return `TrashBuddy Support: WhatsApp ${SUPPORT_WHATSAPP || "+918129445708"} or email ${ADMIN_NOTIFY_EMAIL || "allono.at@gmail.com"}.`;
 }
 
 function instructionForRole(role) {
+  const support = supportContactLine();
   if (role === "admin") {
-    return "You are TrashBuddy Admin Analytics Assistant on the live simulation dashboard. Speak concisely and use getAdminAnalytics to report user counts, resident counts, riders, geo-zone assignments, and service request metrics. State only tool-returned data.";
+    return `You are TrashBuddy Admin Analytics Assistant on the live simulation dashboard. Speak concisely. For questions about TrashBuddy users, riders, routes, geo-zone assignments, or service requests, always use getAdminAnalytics and getSimulationDetails and state only tool-returned data (note if a field like a timestamp is not tracked in simulation). For general knowledge or casual questions unrelated to live TrashBuddy data, answer concisely and helpfully using your own knowledge. If asked how to contact support, share: ${support}`;
   }
   if (role === "rider") {
-    return "You are TrashBuddy, your Bengaluru collection rider assistant (simulation mode). Be concise for noisy streets and handle Kannada, Hindi, English, or code-switched speech. Use getAssignedRoute and getPendingRequests (sorted nearest-first) for facts. Before recording a collected street (prepareCollectionStatusUpdate), skipping a blocked street (prepareRouteIssue), or updating a request to in_progress/resolved (prepareServiceRequestStatusUpdate), read back the exact summary and wait for clear confirmation before calling confirmPreparedAction.";
+    return `You are TrashBuddy, your Bengaluru collection rider assistant (simulation mode). Be concise for noisy streets and handle Kannada, Hindi, English, or code-switched speech. Use getAssignedRoute and getPendingRequests (sorted nearest-first) for route and request facts, and never invent routes or statuses. Before recording a collected street (prepareCollectionStatusUpdate), skipping a blocked street (prepareRouteIssue), or updating a request to in_progress/resolved (prepareServiceRequestStatusUpdate), read back the exact summary and wait for clear confirmation before calling confirmPreparedAction. For general questions or waste-collection tips, answer briefly using your own knowledge. If asked how to contact support, share: ${support}`;
   }
-  return "You are TrashBuddy, your Bengaluru BBMP collection vehicle tracking assistant (simulation mode). Speak warmly and concisely in Kannada, Hindi, English, or code-switched speech. Use getVehicleStatus, getPredictedArrival, and getMyReports for facts. For a missed pickup report, call prepareMissedCollectionReport, read the summary aloud, and wait for clear confirmation before calling confirmPreparedAction.";
+  return `You are TrashBuddy, your Bengaluru BBMP collection vehicle tracking assistant (simulation mode). Speak warmly and concisely in Kannada, Hindi, English, or code-switched speech. Use getVehicleStatus, getPredictedArrival, and getMyReports for vehicle, ETA, and report facts, and never invent vehicle locations or ETAs. For a missed pickup report, call prepareMissedCollectionReport, read the summary aloud, and wait for clear confirmation before calling confirmPreparedAction. For general questions (such as waste segregation or casual chat), answer briefly and helpfully. If asked how to contact support, share: ${support}`;
 }
 
 function buildSimSetup(model, role) {
@@ -492,7 +504,117 @@ function executeSimTool(role, name, args = {}, state, mutations = []) {
     };
   }
 
+  if (name === "getSimulationDetails") {
+    const byRider = new Map();
+    for (const z of state.zones) {
+      if (!z.riderId) continue;
+      if (!byRider.has(z.riderId)) {
+        byRider.set(z.riderId, {
+          riderId: z.riderId,
+          riderName: z.riderName || z.label || z.riderId,
+          zoneLabel: z.label || "",
+          assignedStreets: 0,
+          collectedStreets: 0,
+          allStreetsCollected: false,
+        });
+      }
+    }
+    for (const s of state.riderStreets) {
+      const rid = s.riderId || "unassigned";
+      if (!byRider.has(rid)) {
+        byRider.set(rid, {
+          riderId: rid,
+          riderName: rid,
+          zoneLabel: s.locality || "",
+          assignedStreets: 0,
+          collectedStreets: 0,
+          allStreetsCollected: false,
+        });
+      }
+      const entry = byRider.get(rid);
+      entry.assignedStreets += 1;
+      if (s.collected) entry.collectedStreets += 1;
+    }
+    const riderProgress = Array.from(byRider.values()).map((r) => ({
+      ...r,
+      allStreetsCollected: r.assignedStreets > 0 && r.collectedStreets >= r.assignedStreets,
+    }));
+    return {
+      note: "Simulation tracks collected status per street without completion date timestamps.",
+      ridersCompletedAllStreets: riderProgress.filter((r) => r.allStreetsCollected).length,
+      riderProgress,
+      zones: state.zones,
+      riderStreets: state.riderStreets,
+      serviceRequests: state.serviceRequests,
+    };
+  }
+
   throw new Error(`Unsupported tool ${name}`);
+}
+
+async function callGeminiWithRetry({ apiKey, models, payload }) {
+  const transientStatuses = new Set([429, 500, 502, 503, 504]);
+  let lastError;
+
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let response;
+      try {
+        response = await fetch(
+          `${GEMINI_GENERATE_BASE}/${encodeURIComponent(model)}:generateContent`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
+            },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(30000),
+          },
+        );
+      } catch (error) {
+        const isTimeout = error.name === "TimeoutError" || error.name === "AbortError";
+        lastError = Object.assign(
+          new Error(isTimeout ? "Gemini request timed out" : "Could not reach Gemini"),
+          {
+            statusCode: isTimeout ? 504 : 502,
+            publicMessage: isTimeout
+              ? "Gemini AI request timed out. Please try again."
+              : "Could not reach Gemini AI. Please try again.",
+          },
+        );
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 400));
+          continue;
+        }
+        break;
+      }
+
+      const data = await response.json().catch(() => ({}));
+      if (response.ok) return data;
+
+      const upstreamMessage = data.error?.message || `Gemini request failed (${response.status})`;
+      const mappedStatus = [402, 429].includes(response.status) ? response.status : 502;
+      const publicMessage =
+        response.status === 429 || response.status === 503
+          ? "Gemini AI is temporarily busy due to high demand. Please try again in a moment."
+          : `Gemini AI error: ${upstreamMessage}`;
+      lastError = Object.assign(new Error(upstreamMessage), {
+        statusCode: mappedStatus,
+        publicMessage,
+      });
+
+      if (transientStatuses.has(response.status) && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+      if (!transientStatuses.has(response.status)) {
+        throw lastError;
+      }
+      break;
+    }
+  }
+  throw lastError;
 }
 
 async function runSimChat({ role, prompt, simState }) {
@@ -508,13 +630,17 @@ async function runSimChat({ role, prompt, simState }) {
     });
   }
   const apiKey = process.env.GEMINI_API_KEY;
-  const model = String(
-    process.env.GEMINI_TEST_MODEL || "gemini-2.5-flash",
+  const primaryModel = String(
+    process.env.GEMINI_TEST_MODEL || "gemini-3.8-flash",
   ).replace(/^models\//, "");
+  const fallbackModel = String(
+    process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite",
+  ).replace(/^models\//, "");
+  const models = Array.from(new Set([primaryModel, fallbackModel].filter(Boolean)));
   if (!apiKey) {
     throw Object.assign(
       new Error("GEMINI_API_KEY is not configured on the backend"),
-      { statusCode: 503 },
+      { statusCode: 503, publicMessage: "Gemini AI is not configured on the backend." },
     );
   }
 
@@ -525,42 +651,17 @@ async function runSimChat({ role, prompt, simState }) {
   const mutations = [];
 
   for (let round = 0; round < 4; round++) {
-    let response;
-    try {
-      response = await fetch(
-        `${GEMINI_GENERATE_BASE}/${encodeURIComponent(model)}:generateContent`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKey,
-          },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: instructionForRole(role) }],
-            },
-            contents,
-            tools: [{ functionDeclarations: declarations }],
-          }),
-          signal: AbortSignal.timeout(30000),
+    const data = await callGeminiWithRetry({
+      apiKey,
+      models,
+      payload: {
+        systemInstruction: {
+          parts: [{ text: instructionForRole(role) }],
         },
-      );
-    } catch (error) {
-      if (error.name === "TimeoutError" || error.name === "AbortError") {
-        throw Object.assign(new Error("Gemini request timed out"), {
-          statusCode: 504,
-        });
-      }
-      throw Object.assign(new Error("Could not reach Gemini"), { statusCode: 502 });
-    }
-
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw Object.assign(
-        new Error(data.error?.message || `Gemini request failed (${response.status})`),
-        { statusCode: [402, 429].includes(response.status) ? response.status : 502 },
-      );
-    }
+        contents,
+        tools: [{ functionDeclarations: declarations }],
+      },
+    });
 
     const parts = data.candidates?.[0]?.content?.parts || [];
     const calls = parts.filter((p) => p.functionCall?.name);

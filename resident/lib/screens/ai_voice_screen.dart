@@ -31,6 +31,7 @@ class _AiVoiceScreenState extends State<AiVoiceScreen>
   bool _checkingEta = false;
   final List<_TranscriptLine> _transcript = [];
   bool _submitting = false;
+  bool _endingByUser = false;
 
   @override
   void initState() {
@@ -71,11 +72,12 @@ class _AiVoiceScreenState extends State<AiVoiceScreen>
         unawaited(_handlePhotoCaptureRequest(source, reason));
       },
       onMessage: (message, {isError = false}) {
-        if (!mounted) return;
+        if (!mounted || _endingByUser || isError == true) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(message),
-            backgroundColor: isError == true ? Colors.red.shade700 : null,
+            backgroundColor: const Color(0xFF195C20),
+            behavior: SnackBarBehavior.floating,
           ),
         );
       },
@@ -250,8 +252,21 @@ class _AiVoiceScreenState extends State<AiVoiceScreen>
   }
 
   Future<void> _end() async {
+    if (_endingByUser) return;
+    _endingByUser = true;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
     await _voice.stop();
-    if (mounted) Navigator.of(context).pop();
+    if (!mounted) return;
+    messenger.hideCurrentSnackBar();
+    Navigator.of(context).pop();
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('AI assistant talking stopped.'),
+        backgroundColor: Color(0xFF195C20),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   @override
@@ -296,7 +311,12 @@ class _AiVoiceScreenState extends State<AiVoiceScreen>
     final isError = _state == AiVoiceState.error;
     final isBusy =
         _state == AiVoiceState.connecting || _state == AiVoiceState.thinking;
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_end());
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: const Text(
           'Talk to TrashBuddy',
@@ -524,46 +544,78 @@ class _AiVoiceScreenState extends State<AiVoiceScreen>
                       _transcriptBubble(line, scheme),
                   ],
                   if (isError || _state == AiVoiceState.stopped) ...[
-                    const SizedBox(height: 12),
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        setState(() {
-                          _state = AiVoiceState.connecting;
-                          _detail = 'Starting a fresh voice session…';
-                        });
-                        unawaited(_voice.start());
-                      },
-                      icon: const Icon(Icons.refresh),
-                      label: Text(isError ? 'Try again' : 'Start again'),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      height: 54,
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          setState(() {
+                            _state = AiVoiceState.connecting;
+                            _detail = 'Starting a fresh voice session…';
+                          });
+                          unawaited(_voice.start());
+                        },
+                        icon: const Icon(Icons.refresh),
+                        label: Text(
+                          isError ? 'Try again' : 'Start again',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ],
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-              child: Row(
+              padding: const EdgeInsets.fromLTRB(18, 6, 18, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(
-                    Icons.lock_outline_rounded,
-                    size: 17,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Voice streams to Gemini for this conversation. Reports are sent only after spoken confirmation.',
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.lock_outline_rounded,
+                        size: 15,
                         color: scheme.onSurfaceVariant,
-                        height: 1.3,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Voice streams to Gemini for this conversation. Reports are sent only after spoken confirmation.',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                height: 1.25,
+                              ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 56,
+                    child: FilledButton.tonalIcon(
+                      onPressed: _end,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: scheme.errorContainer,
+                        foregroundColor: scheme.onErrorContainer,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                      ),
+                      icon: const Icon(Icons.stop_rounded, size: 24),
+                      label: const Text(
+                        'End voice session',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  FilledButton.tonalIcon(
-                    onPressed: _end,
-                    icon: const Icon(Icons.stop_rounded),
-                    label: const Text('End'),
                   ),
                 ],
               ),
@@ -571,6 +623,7 @@ class _AiVoiceScreenState extends State<AiVoiceScreen>
           ],
         ),
       ),
+    ),
     );
   }
 

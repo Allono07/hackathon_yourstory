@@ -13,11 +13,102 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 class MyFirebaseMessagingService : FirebaseMessagingService() {
     
     companion object {
         private const val TAG = "MyFCMService"
+        const val SERVICE_UPDATES_CHANNEL_ID = "service_updates_channel"
+        private const val PREFS_NAME = "FlutterSharedPreferences"
+        private const val HISTORY_PREF_KEY = "flutter.resident_notification_history"
+        private const val MAX_LOCAL_HISTORY = 50
+
+        @JvmStatic
+        fun saveLocalNotification(
+            context: Context,
+            type: String,
+            title: String,
+            body: String,
+            street: String = "",
+            reason: String = "",
+            driverId: String = "",
+            timestamp: String? = null
+        ) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val existingRaw = prefs.getString(HISTORY_PREF_KEY, null)
+                val existing = if (!existingRaw.isNullOrBlank()) {
+                    try { JSONArray(existingRaw) } catch (_: Exception) { JSONArray() }
+                } else {
+                    JSONArray()
+                }
+                val resolvedTs = timestamp?.takeIf { it.isNotBlank() } ?: run {
+                    val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+                    fmt.timeZone = TimeZone.getTimeZone("UTC")
+                    fmt.format(Date())
+                }
+                val entry = JSONObject().apply {
+                    put("id", "local:${System.currentTimeMillis()}")
+                    put("source", "device")
+                    put("type", type)
+                    put("title", title)
+                    put("body", body)
+                    put("street", street)
+                    put("reason", reason)
+                    put("driverId", driverId)
+                    put("channel", "device_push")
+                    put("deliveryStatus", "received")
+                    put("createdAt", resolvedTs)
+                }
+
+                val updated = JSONArray()
+                updated.put(entry)
+                for (i in 0 until existing.length()) {
+                    if (updated.length() >= MAX_LOCAL_HISTORY) break
+                    val prev = existing.optJSONObject(i) ?: continue
+                    val sameContent =
+                        prev.optString("type") == type &&
+                        prev.optString("title") == title &&
+                        prev.optString("body") == body &&
+                        prev.optString("createdAt") == resolvedTs
+                    if (!sameContent) {
+                        updated.put(prev)
+                    }
+                }
+                prefs.edit().putString(HISTORY_PREF_KEY, updated.toString()).apply()
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not persist local notification history", e)
+            }
+        }
+
+        @JvmStatic
+        fun ensureServiceUpdatesChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val notificationManager =
+                    context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val channel = NotificationChannel(
+                    SERVICE_UPDATES_CHANNEL_ID,
+                    "Collection & Broadcast Updates",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Updates when collection completes, is delayed, or admin sends a broadcast"
+                    setSound(defaultSound, attrs)
+                    enableVibration(true)
+                }
+                notificationManager.createNotificationChannel(channel)
+            }
+        }
     }
     
     override fun onCreate() {
@@ -79,7 +170,102 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             }
         }
         
+        val isServiceUpdate = messageType in setOf(
+            "waste_collection_completed",
+            "waste_route_issue",
+            "waste_admin_broadcast"
+        )
+
+        if (isServiceUpdate) {
+            val defaultTitle = if (messageType == "waste_collection_completed") {
+                "Waste collected"
+            } else {
+                "TrashBuddy collection update"
+            }
+            val defaultBody = if (messageType == "waste_collection_completed") {
+                "Your assigned vehicle has completed collection on your street."
+            } else {
+                "There is a collection schedule update for your area."
+            }
+            val title = remoteMessage.data["title"]
+                ?.takeIf { it.isNotBlank() }
+                ?: remoteMessage.notification?.title?.takeIf { it.isNotBlank() }
+                ?: defaultTitle
+            val body = remoteMessage.data["body"]
+                ?.takeIf { it.isNotBlank() }
+                ?: remoteMessage.notification?.body?.takeIf { it.isNotBlank() }
+                ?: defaultBody
+
+            val effectiveType = if (
+                messageType == "waste_route_issue" &&
+                remoteMessage.data["driverId"] == "admin-broadcast"
+            ) {
+                "waste_admin_broadcast"
+            } else {
+                messageType ?: "waste_route_issue"
+            }
+            val timestamp = remoteMessage.data["timestamp"]
+
+            saveLocalNotification(
+                context = this,
+                type = effectiveType,
+                title = title,
+                body = body,
+                street = remoteMessage.data["street"] ?: "",
+                reason = remoteMessage.data["reason"] ?: "",
+                driverId = remoteMessage.data["driverId"] ?: "",
+                timestamp = timestamp
+            )
+
+            showServiceUpdateNotification(
+                type = effectiveType,
+                title = title,
+                body = body,
+                street = remoteMessage.data["street"] ?: "",
+                reason = remoteMessage.data["reason"] ?: "",
+                driverId = remoteMessage.data["driverId"] ?: ""
+            )
+
+            try {
+                MainActivity.instance?.let { activity ->
+                    val updateData = hashMapOf<String, Any?>(
+                        "type" to effectiveType,
+                        "title" to title,
+                        "body" to body,
+                        "street" to remoteMessage.data["street"],
+                        "reason" to remoteMessage.data["reason"],
+                        "driverId" to remoteMessage.data["driverId"],
+                        "timestamp" to timestamp
+                    )
+                    activity.runOnUiThread {
+                        activity.sendToFlutter("onServiceUpdate", updateData)
+                    }
+                    Log.d(TAG, "✅ Service update sent to Flutter ($messageType)")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "❌ Error sending service update to Flutter", e)
+            }
+            return
+        }
+
         if (isWasteAlert) {
+            val alertTitle = remoteMessage.data["title"]
+                ?: remoteMessage.notification?.title
+                ?: "Waste Collection Vehicle Nearby"
+            val alertBody = remoteMessage.data["body"]
+                ?: remoteMessage.notification?.body
+                ?: "Waste collection vehicle is nearby"
+            saveLocalNotification(
+                context = this,
+                type = "waste_collection_street_alert",
+                title = alertTitle,
+                body = alertBody,
+                street = remoteMessage.data["street"] ?: "",
+                reason = remoteMessage.data["vehicleNumber"] ?: "",
+                driverId = remoteMessage.data["driverId"] ?: "",
+                timestamp = remoteMessage.data["timestamp"]
+            )
+
             Log.d(TAG, "=========================================")
             Log.d(TAG, "🚀 Deciding alert strategy...")
             Log.d(TAG, "   App State: ${if (MainActivity.instance != null) "FOREGROUND" else "BACKGROUND/KILLED"}")
@@ -279,6 +465,59 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         }
     }
     
+    private fun showServiceUpdateNotification(
+        type: String,
+        title: String,
+        body: String,
+        street: String,
+        reason: String,
+        driverId: String
+    ) {
+        try {
+            val channelId = SERVICE_UPDATES_CHANNEL_ID
+            val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            ensureServiceUpdatesChannel(this)
+
+            val tapIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("service_update_type", type)
+                putExtra("service_update_title", title)
+                putExtra("service_update_body", body)
+                putExtra("service_update_street", street)
+                putExtra("service_update_reason", reason)
+                putExtra("service_update_driver_id", driverId)
+            }
+            val tapPendingIntent = PendingIntent.getActivity(
+                this,
+                (System.currentTimeMillis() and 0x7FFFFFFF).toInt(),
+                tapIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val smallIcon = if (type == "waste_collection_completed") {
+                android.R.drawable.checkbox_on_background
+            } else {
+                android.R.drawable.ic_dialog_info
+            }
+
+            val notification = NotificationCompat.Builder(this, channelId)
+                .setSmallIcon(smallIcon)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setContentIntent(tapPendingIntent)
+                .setAutoCancel(true)
+                .build()
+
+            notificationManager.notify((System.currentTimeMillis() and 0x7FFFFFFF).toInt(), notification)
+            Log.d(TAG, "✅ Service update notification shown ($type)")
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Error showing service update notification", e)
+        }
+    }
+
     private fun createFullScreenChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channelId = "incoming_alert_channel"

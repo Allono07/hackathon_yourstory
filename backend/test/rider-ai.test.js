@@ -596,3 +596,107 @@ test('photoTriageService validates photo, parses Gemini response, persists via s
     client.from = origFrom;
   }
 });
+
+test('recordCollection records completed event and notifies matching residents on that street', async () => {
+  const client = db();
+  const origFrom = client.from;
+  const notificationService = require('../src/services/notificationService');
+  const firebase = require('../src/config/firebase');
+  const origEligible = notificationService.eligible;
+  const origMessagingDesc = Object.getOwnPropertyDescriptor(firebase, 'messaging');
+  let insertedEvent = null;
+  const sentPushes = [];
+
+  client.from = (table) => ({
+    select() { return this; },
+    eq() { return this; },
+    insert(payload) {
+      if (table === 'app_collection_events') insertedEvent = payload;
+      return this;
+    },
+    async single() {
+      if (table === 'app_collection_events') {
+        return { data: { id: 'evt-complete-1', ...insertedEvent, created_at: '2026-12-12T04:00:00.000Z' }, error: null };
+      }
+      return { data: null, error: null };
+    },
+    async maybeSingle() {
+      if (table === 'app_rider_streets') {
+        return { data: { id: 'street-sg', street_name: 'SG Palya', locality: 'SG Palya', active: true }, error: null };
+      }
+      return { data: null, error: null };
+    },
+    then(resolve) {
+      if (table === 'app_resident_rider_assignments') {
+        return Promise.resolve({
+          data: [
+            {
+              resident_id: 'res-sg',
+              app_residents: {
+                id: 'res-sg',
+                name: 'Asha',
+                street: '1st Cross',
+                lane: '',
+                locality: 'SG Palya',
+                address: '1st Cross, SG Palya',
+                phone_number: '+919900000001',
+                communications_enabled: true,
+                notification_preference: 'push',
+                web_calls_enabled: false,
+              },
+            },
+            {
+              resident_id: 'res-other',
+              app_residents: {
+                id: 'res-other',
+                name: 'Ravi',
+                street: 'Church Street',
+                lane: '',
+                locality: 'CBD',
+                address: 'Church Street',
+                phone_number: '+919900000002',
+                communications_enabled: true,
+                notification_preference: 'push',
+                web_calls_enabled: false,
+              },
+            },
+          ],
+          error: null,
+        }).then(resolve);
+      }
+      return Promise.resolve({ data: [], error: null }).then(resolve);
+    },
+  });
+
+  notificationService.eligible = async (res) => ({
+    current: res,
+    sessions: [{ push_enabled: true, fcm_token: `tok-${res.id}` }],
+    webPush: [],
+  });
+  Object.defineProperty(firebase, 'messaging', {
+    configurable: true,
+    value: () => ({
+      async send(msg) {
+        sentPushes.push(msg);
+        return 'push-1';
+      },
+    }),
+  });
+
+  try {
+    const out = await ai.recordCollection('rider-1', { streetId: 'street-sg', note: 'Morning pickup done' });
+    assert.equal(out.id, 'evt-complete-1');
+    assert.equal(out.status, 'completed');
+    assert.equal(out.notifiedResidentsCount, 1);
+    assert.equal(sentPushes.length, 1);
+    assert.equal(sentPushes[0].token, 'tok-res-sg');
+    assert.equal(sentPushes[0].data.type, 'waste_collection_completed');
+    assert.match(sentPushes[0].notification.title, /SG Palya/);
+    assert.match(sentPushes[0].notification.body, /Morning pickup done/);
+  } finally {
+    client.from = origFrom;
+    notificationService.eligible = origEligible;
+    if (origMessagingDesc) Object.defineProperty(firebase, 'messaging', origMessagingDesc);
+    else delete firebase.messaging;
+  }
+});

@@ -54,6 +54,10 @@ class Application : FlutterApplication() {
             }
             notificationManager.createNotificationChannel(alertChannel)
             Log.d("MyApp", "✅ Created notification channel: TruckAlertChannel")
+
+            // 3. Service Updates Channel (default FCM channel for broadcasts, route issues, & collection updates)
+            MyFirebaseMessagingService.ensureServiceUpdatesChannel(this)
+            Log.d("MyApp", "✅ Ensured notification channel: ${MyFirebaseMessagingService.SERVICE_UPDATES_CHANNEL_ID}")
             
             Log.d("MyApp", "========================================")
             Log.d("MyApp", "✅ All notification channels created successfully")

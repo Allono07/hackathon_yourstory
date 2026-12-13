@@ -111,3 +111,64 @@ test('residentVehicleStatus includes resident coordinates and distance to assign
     client.from=origFrom;
   }
 });
+
+test('admin sendDelayBroadcast supports all-user broadcast preview and delivery',async()=>{
+  const store=require('../src/services/userStore');
+  const notificationService=require('../src/services/notificationService');
+  const firebase=require('../src/config/firebase');
+  const origGetAll=store.getAllResidents;
+  const origGetInternal=store.getResidentInternalById;
+  const origEligible=notificationService.eligible;
+  const origMessagingDesc=Object.getOwnPropertyDescriptor(firebase,'messaging');
+  const sentMessages=[];
+
+  store.getAllResidents=async()=>[
+    {id:'res-1',name:'Asha',locality:'SG Palya',street:'1st Cross'},
+    {id:'res-2',name:'Vikram',locality:'Indiranagar',street:'12th Main'},
+  ];
+  store.getResidentInternalById=async(id)=>({id,name:id,communicationsEnabled:true});
+  notificationService.eligible=async(res)=>({
+    current:{id:res.id,name:res.name,street:'1st Cross',communicationsEnabled:true},
+    sessions:[{push_enabled:true,fcm_token:`tok-${res.id}`}],
+    webPush:[],
+  });
+  Object.defineProperty(firebase,'messaging',{
+    configurable:true,
+    value:()=>({
+      async send(msg){
+        sentMessages.push(msg);
+        return 'msg-1';
+      },
+    }),
+  });
+
+  try{
+    const preview=await executeReadTool('admin','admin','sendDelayBroadcast',{
+      allUsers:true,
+      message:'Collection vehicles delayed by 30 minutes across Bengaluru',
+      confirm:false,
+    });
+    assert.equal(preview.requiresConfirmation,true);
+    assert.equal(preview.scope,'all');
+    assert.equal(preview.matchedResidents,2);
+    assert.equal(preview.eligiblePushResidents,2);
+    assert.equal(sentMessages.length,0);
+
+    const sent=await executeReadTool('admin','admin','sendDelayBroadcast',{
+      allUsers:true,
+      message:'Collection vehicles delayed by 30 minutes across Bengaluru',
+      confirm:true,
+    });
+    assert.equal(sent.sent,true);
+    assert.equal(sent.scope,'all');
+    assert.equal(sent.residentsNotified,2);
+    assert.equal(sentMessages.length,2);
+    assert.equal(sentMessages[0].data.type,'waste_route_issue');
+  }finally{
+    store.getAllResidents=origGetAll;
+    store.getResidentInternalById=origGetInternal;
+    notificationService.eligible=origEligible;
+    if(origMessagingDesc)Object.defineProperty(firebase,'messaging',origMessagingDesc);
+    else delete firebase.messaging;
+  }
+});

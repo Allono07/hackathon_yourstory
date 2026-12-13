@@ -7,6 +7,7 @@ import '../services/background_settings_service.dart';
 import '../services/fcm_service.dart';
 import '../services/theme_service.dart';
 import 'profile_completion_screen.dart';
+import 'notification_center_screen.dart';
 import 'service_requests_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -260,6 +261,27 @@ class _ProfileScreenState extends State<ProfileScreen>
                           context,
                           MaterialPageRoute(
                             builder: (_) => const ServiceRequestsScreen(),
+                          ),
+                        );
+                      },
+              ),
+            ),
+            const SizedBox(height: 12),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.notifications_outlined),
+                title: const Text('Notifications & status'),
+                subtitle: const Text(
+                  'View received alerts, broadcasts, and pickup status',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _saving
+                    ? null
+                    : () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const NotificationCenterScreen(),
                           ),
                         );
                       },

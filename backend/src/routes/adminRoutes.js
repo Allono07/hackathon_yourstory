@@ -11,13 +11,18 @@ const router = express.Router();
 const pilotStore = require("../services/userStore");
 const pilotDb = () => pilotStore.db();
 const pilotResult = (query) => pilotStore.result(query);
+router.get("/ai/analytics", requireAdmin, asyncHandler(async(req,res)=>{
+  const data=await require("../services/aiPilotService").getAdminAnalytics();
+  res.json({data});
+}));
 router.post("/ai/test", requireAdmin, asyncHandler(async(req,res)=>{
   const role=req.body.role;
   const targetId=role==="admin"?"admin":String(req.body.targetId||"");
   const prompt=String(req.body.prompt||"").trim();
+  const history=Array.isArray(req.body.history)?req.body.history:[];
   if(!["resident","rider","admin"].includes(role)||!targetId||prompt.length<2||prompt.length>1000)
     return res.status(400).json({message:"Choose an account or admin analytics and enter a prompt of 2–1000 characters"});
-  const result=await require("../services/aiAdminTestService").run({role,targetId,prompt});
+  const result=await require("../services/aiAdminTestService").run({role,targetId,prompt,history});
   res.json({data:result});
 }));
 router.post("/ai/live-session", requireAdmin, asyncHandler(async(req,res)=>{

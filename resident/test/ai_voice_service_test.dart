@@ -1,7 +1,9 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:resident_app/screens/ai_voice_screen.dart';
 import 'package:resident_app/services/ai_voice_service.dart';
 
 void main() {
@@ -352,5 +354,90 @@ void main() {
       expect(confirmation?.id, '66666666-6666-4666-8666-666666666666');
       expect(confirmation?.summary, contains('Broken pothole'));
     });
+
+    test('stop transitions to stopped without emitting error messages', () async {
+      final states = <AiVoiceState>[];
+      final errors = <String>[];
+
+      final service = AiVoiceService(
+        onState: (state, _) => states.add(state),
+        onTranscript: (_) {},
+        onConfirmation: (_) {},
+        onMessage: (message, {isError = false}) {
+          if (isError == true) errors.add(message);
+        },
+      );
+      addTearDown(service.dispose);
+      service.configureTestTransport(onSend: (_) {});
+
+      service.handleServerMessageForTest({'setupComplete': {}});
+      await service.stop();
+
+      expect(states.last, AiVoiceState.stopped);
+      expect(errors, isEmpty);
+    });
+
+    testWidgets(
+      'AiVoiceScreen renders Rider-style End voice session button and stops without red error snackbar',
+      (tester) async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('com.example.resident_app/voice_audio'),
+              (call) async => true,
+            );
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('flutter.baseflow.com/permissions/methods'),
+              (call) async {
+                if (call.method == 'requestPermissions') {
+                  return <int, int>{7: 0}; // denied quickly without plugin crash
+                }
+                return 0;
+              },
+            );
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(
+                const MethodChannel('com.example.resident_app/voice_audio'),
+                null,
+              );
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(
+                const MethodChannel('flutter.baseflow.com/permissions/methods'),
+                null,
+              );
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: FilledButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const AiVoiceScreen()),
+                    ),
+                    child: const Text('Open AI'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open AI'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(find.text('End voice session'), findsOneWidget);
+        expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+
+        await tester.tap(find.text('End voice session'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('AI assistant talking stopped.'), findsOneWidget);
+        expect(find.textContaining('Microphone access'), findsNothing);
+      },
+    );
   });
 }

@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
     private val VOICE_EVENT_CHANNEL = "com.example.resident_app/voice_audio_mic"
     private var methodChannel: MethodChannel? = null
     private var voiceAudio: VoiceDuplexAudio? = null
+    private var pendingServiceUpdate: Map<String, Any?>? = null
     private val NOTIFICATION_PERMISSION_REQUEST_CODE = 1001
     
     companion object {
@@ -38,9 +39,11 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         
         instance = this
+        pendingServiceUpdate = extractServiceUpdate(intent)
         
-        // Create silent notification channel for FCM
+        // Create silent notification channel for FCM (truck alerts) and audible channel for service updates
         createSilentFCMChannel()
+        MyFirebaseMessagingService.ensureServiceUpdatesChannel(this)
         
         // Check full-screen intent permission on startup (Android 14+)
         checkFullScreenIntentPermissionOnStartup()
@@ -197,6 +200,12 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 
+                "getInitialServiceUpdate" -> {
+                    val data = pendingServiceUpdate
+                    pendingServiceUpdate = null
+                    result.success(data)
+                }
+
                 else -> {
                     result.notImplemented()
                 }
@@ -247,6 +256,57 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val update = extractServiceUpdate(intent)
+        if (update != null) {
+            sendToFlutter("onServiceUpdate", update)
+        }
+    }
+
+    private fun extractServiceUpdate(intent: Intent?): Map<String, Any?>? {
+        val extras = intent?.extras ?: return null
+        val rawType = extras.getString("service_update_type")
+            ?: extras.getString("type")
+            ?: return null
+        if (rawType !in setOf("waste_collection_completed", "waste_route_issue", "waste_admin_broadcast")) {
+            return null
+        }
+        val driverId = extras.getString("service_update_driver_id") ?: extras.getString("driverId") ?: ""
+        val type = if (rawType == "waste_route_issue" && driverId == "admin-broadcast") {
+            "waste_admin_broadcast"
+        } else {
+            rawType
+        }
+        val title = extras.getString("service_update_title") ?: extras.getString("title") ?: ""
+        val body = extras.getString("service_update_body") ?: extras.getString("body") ?: ""
+        val street = extras.getString("service_update_street") ?: extras.getString("street") ?: ""
+        val reason = extras.getString("service_update_reason") ?: extras.getString("reason") ?: ""
+        val timestamp = extras.getString("timestamp")
+
+        MyFirebaseMessagingService.saveLocalNotification(
+            context = this,
+            type = type,
+            title = if (title.isNotBlank()) title else "TrashBuddy collection update",
+            body = body,
+            street = street,
+            reason = reason,
+            driverId = driverId,
+            timestamp = timestamp
+        )
+
+        return mapOf(
+            "type" to type,
+            "title" to title.ifBlank { null },
+            "body" to body.ifBlank { null },
+            "street" to street.ifBlank { null },
+            "reason" to reason.ifBlank { null },
+            "driverId" to driverId.ifBlank { null },
+            "timestamp" to timestamp
+        )
     }
 
     override fun onDestroy() {

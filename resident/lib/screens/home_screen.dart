@@ -11,6 +11,8 @@ import 'profile_completion_screen.dart';
 import 'drivers_map_screen.dart';
 import 'profile_screen.dart';
 import 'ai_voice_screen.dart';
+import 'notification_center_screen.dart';
+import '../services/notification_center_service.dart';
 import 'package:flutter_map/flutter_map.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -259,8 +261,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     children: [
                       Positioned(
                         top: MediaQuery.paddingOf(context).top + 16,
-                        left: 20,
-                        right: 16,
+                        left: 16,
+                        right: 8,
                         child: Row(
                           children: [
                             GestureDetector(
@@ -268,29 +270,38 @@ class _HomeScreenState extends State<HomeScreen> {
                               child: Tooltip(
                                 message: 'Profile settings',
                                 child: CircleAvatar(
-                                  radius: 22,
+                                  radius: 21,
                                   backgroundColor: Colors.white,
                                   child: CircleAvatar(
-                                    radius: 20,
+                                    radius: 19,
                                     backgroundColor: const Color(0xFF287B32),
                                     child: const Icon(
                                       Icons.person,
                                       color: Colors.white,
-                                      size: 29,
+                                      size: 27,
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 14),
+                            const SizedBox(width: 10),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(
                                     'Welcome back,',
-                                    style: Theme.of(context).textTheme.bodyLarge
-                                        ?.copyWith(color: Colors.white70),
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.fade,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(
+                                          color: Colors.white70,
+                                          fontSize: 13.5,
+                                        ),
                                   ),
                                   Text(
                                     _firstName(p['name']),
@@ -302,13 +313,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                         ?.copyWith(
                                           color: Colors.white,
                                           fontWeight: FontWeight.w700,
+                                          fontSize: 20,
                                         ),
                                   ),
                                 ],
                               ),
                             ),
                             Container(
-                              margin: const EdgeInsets.only(right: 6),
+                              margin: const EdgeInsets.only(right: 2),
                               decoration: BoxDecoration(
                                 color: Colors.white.withValues(alpha: .16),
                                 borderRadius: BorderRadius.circular(14),
@@ -326,8 +338,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                 style: TextButton.styleFrom(
                                   foregroundColor: Colors.white,
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 8,
+                                    horizontal: 9,
+                                    vertical: 7,
                                   ),
                                   minimumSize: Size.zero,
                                   tapTargetSize:
@@ -335,7 +347,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                                 icon: const Icon(
                                   Icons.graphic_eq_rounded,
-                                  size: 18,
+                                  size: 17,
                                 ),
                                 label: const Text(
                                   'AI',
@@ -346,9 +358,75 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                               ),
                             ),
+                            ValueListenableBuilder<int>(
+                              valueListenable: NotificationCenterService
+                                  .instance
+                                  .unreadCount,
+                              builder: (context, unread, _) => Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Notifications & status',
+                                    onPressed: () => Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) =>
+                                            const NotificationCenterScreen(),
+                                      ),
+                                    ),
+                                    padding: const EdgeInsets.all(6),
+                                    constraints: const BoxConstraints(
+                                      minWidth: 38,
+                                      minHeight: 38,
+                                    ),
+                                    color: Colors.white,
+                                    icon: const Icon(
+                                      Icons.notifications_outlined,
+                                    ),
+                                  ),
+                                  if (unread > 0)
+                                    Positioned(
+                                      right: 4,
+                                      top: 4,
+                                      child: IgnorePointer(
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 5,
+                                            vertical: 1,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFFFD600),
+                                            borderRadius: BorderRadius.circular(
+                                              99,
+                                            ),
+                                          ),
+                                          constraints: const BoxConstraints(
+                                            minWidth: 16,
+                                            minHeight: 16,
+                                          ),
+                                          child: Text(
+                                            unread > 99 ? '99+' : '$unread',
+                                            textAlign: TextAlign.center,
+                                            style: const TextStyle(
+                                              color: Colors.black,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
                             IconButton(
                               tooltip: 'Sign out',
                               onPressed: _saving ? null : _logout,
+                              padding: const EdgeInsets.all(6),
+                              constraints: const BoxConstraints(
+                                minWidth: 38,
+                                minHeight: 38,
+                              ),
                               color: Colors.white,
                               icon: const Icon(Icons.logout),
                             ),

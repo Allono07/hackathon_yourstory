@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api_service.dart';
+import 'notification_center_service.dart';
 
 class FCMService {
   static const platform = MethodChannel('com.example.resident_app/native');
@@ -59,9 +60,14 @@ class FCMService {
           'fcm_token',
           'last_sent_fcm_token',
           'sync_logs',
+          NotificationCenterService.historyKey,
+          NotificationCenterService.lastSeenKey,
+          NotificationCenterService.dismissedIdsKey,
+          NotificationCenterService.clearedAtKey,
         ])
           prefs.remove(key),
       ]);
+      NotificationCenterService.instance.resetUnread();
       await ApiService.logout();
     } finally {
       loggingOut = false;

@@ -79,7 +79,7 @@
             </intent-filter>
         </service>
         
-        <!-- Disable default FCM notification sound - we handle our own alert sound -->
+        <!-- Default FCM channel for notification-bearing updates (truck siren alerts use data-only messages) -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="@string/default_notification_channel_id" />

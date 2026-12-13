@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'services/api_service.dart';
 import 'services/fcm_service.dart';
+import 'services/notification_center_service.dart';
 import 'services/theme_service.dart';
 import 'screens/login_screen.dart';
 import 'screens/home_screen.dart';
@@ -83,6 +84,59 @@ class MyApp extends StatelessWidget {
   }
 }
 
+Future<void> showResidentServiceUpdateDialog(
+  BuildContext context,
+  Map<String, dynamic> data,
+) {
+  final type = data['type']?.toString() ?? '';
+  final isCompleted = type == 'waste_collection_completed';
+  final title =
+      data['title']?.toString().trim().isNotEmpty == true
+          ? data['title'].toString().trim()
+          : (isCompleted ? 'Waste collected' : 'TrashBuddy collection update');
+  final body =
+      data['body']?.toString().trim().isNotEmpty == true
+          ? data['body'].toString().trim()
+          : (isCompleted
+              ? 'Your assigned vehicle has completed collection on your street.'
+              : 'There is a waste collection update for your area.');
+  final street = data['street']?.toString().trim() ?? '';
+
+  return showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      icon: Icon(
+        isCompleted ? Icons.check_circle_outline : Icons.campaign_outlined,
+        size: 36,
+        color: isCompleted ? const Color(0xFF218838) : const Color(0xFFB4690E),
+      ),
+      title: Text(title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (street.isNotEmpty) ...[
+            Chip(
+              label: Text(street),
+              visualDensity: VisualDensity.compact,
+            ),
+            const SizedBox(height: 8),
+          ],
+          Text(body),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            if (dialogContext.mounted) Navigator.pop(dialogContext);
+          },
+          child: const Text('Got it'),
+        ),
+      ],
+    ),
+  );
+}
+
 class AuthWrapper extends StatefulWidget {
   const AuthWrapper({super.key});
   @override
@@ -111,8 +165,16 @@ class _AuthWrapperState extends State<AuthWrapper> with WidgetsBindingObserver {
     });
     FCMService.platform.setMethodCallHandler((call) async {
       if (call.method == 'onNewToken') await FCMService.sync();
-      if (call.method == 'onTruckAlert' && mounted && _user != null) {
+      if (!mounted || _user == null) return;
+      if (call.method == 'onTruckAlert') {
         final data = Map<String, dynamic>.from(call.arguments as Map);
+        unawaited(
+          NotificationCenterService.instance.recordIncomingNotification(
+            data,
+            fallbackType: 'waste_collection_street_alert',
+          ),
+        );
+        if (!mounted) return;
         await showDialog<void>(
           context: context,
           barrierDismissible: false,
@@ -134,13 +196,40 @@ class _AuthWrapperState extends State<AuthWrapper> with WidgetsBindingObserver {
             ],
           ),
         );
+      } else if (call.method == 'onServiceUpdate') {
+        final data = Map<String, dynamic>.from(call.arguments as Map);
+        unawaited(
+          NotificationCenterService.instance.recordIncomingNotification(data),
+        );
+        if (!mounted) return;
+        await showResidentServiceUpdateDialog(context, data);
       }
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _consumeInitialServiceUpdate();
+      unawaited(NotificationCenterService.instance.refreshUnreadCount(queryRemote: true));
+    });
+  }
+
+  Future<void> _consumeInitialServiceUpdate() async {
+    if (!mounted || _user == null) return;
+    try {
+      final raw = await FCMService.platform.invokeMethod<dynamic>('getInitialServiceUpdate');
+      if (!mounted || _user == null || raw is! Map) return;
+      final data = Map<String, dynamic>.from(raw);
+      unawaited(
+        NotificationCenterService.instance.recordIncomingNotification(data),
+      );
+      await showResidentServiceUpdateDialog(context, data);
+    } catch (_) {}
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) FCMService.sync();
+    if (state == AppLifecycleState.resumed) {
+      FCMService.sync();
+      unawaited(NotificationCenterService.instance.refreshUnreadCount(queryRemote: true));
+    }
   }
 
   @override

@@ -152,9 +152,9 @@ class NotificationService {
         .from("app_notification_deliveries")
         .insert({
           resident_id: residentId,
-          rider_id: String(driverId),
+          rider_id: driverId == null ? null : String(driverId),
           channel,
-          status: r.success ? "accepted" : "failed",
+          status: r.status || (r.success ? "accepted" : "failed"),
           detail: r.response || r.error || null,
         }),
     );
@@ -437,41 +437,142 @@ class NotificationService {
     return this.makeAutomatedCall(current.phoneNumber, 30, current.name);
   }
 
-  async sendRouteIssueNotification(resident, driverId, streetName, reason) {
+  async hasPushEligibleToken(resident) {
+    const { current, sessions, webPush = [] } = await this.eligible(resident);
+    if (!current?.communicationsEnabled) return false;
+    return (
+      sessions.some((s) => s.push_enabled && s.fcm_token) ||
+      webPush.some((w) => w.fcm_token)
+    );
+  }
+
+  async sendResidentPushAlert(resident, { type, title, body, streetName = "", reason = "", driverId = "" }) {
+    const cleanTitle = String(title || "TrashBuddy update");
+    const cleanBody = String(body || "");
+    const cleanDriverId = String(driverId || "");
+    const timestamp = new Date().toISOString();
+    const rawType = String(type || "waste_route_issue");
+    const storedType =
+      cleanDriverId === "admin-broadcast" && rawType === "waste_route_issue"
+        ? "waste_admin_broadcast"
+        : rawType;
     try {
-      const { current, sessions } = await this.eligible(resident);
-      if (!current?.communicationsEnabled) return { sent: false, count: 0 };
-      const tokens = sessions
+      const { current, sessions, webPush = [] } = await this.eligible(resident);
+      const streetValue = String(streetName || current?.street || "");
+      const detailPayload = {
+        type: storedType,
+        title: cleanTitle,
+        body: cleanBody,
+        street: streetValue,
+        reason: String(reason || ""),
+        driverId: cleanDriverId,
+        timestamp,
+      };
+      const recordStatus = async (status, deliveredCount, attemptedCount) => {
+        if (!current?.id) return;
+        try {
+          await this.recordDelivery(
+            current.id,
+            cleanDriverId || (storedType === "waste_admin_broadcast" ? "admin" : ""),
+            storedType,
+            {
+              success: status === "accepted",
+              status,
+              response: {
+                ...detailPayload,
+                deliveredCount,
+                attemptedCount,
+              },
+            },
+          );
+        } catch (_) {}
+      };
+
+      if (!current?.communicationsEnabled) {
+        await recordStatus("skipped", 0, 0);
+        return { sent: false, count: 0 };
+      }
+      const mobileTokens = sessions
         .filter((s) => s.push_enabled && s.fcm_token)
         .map((s) => s.fcm_token);
-      if (!tokens.length) return { sent: false, count: 0 };
+      const webTokens = webPush.map((w) => w.fcm_token).filter(Boolean);
+      const tokens = Array.from(new Set([...mobileTokens, ...webTokens]));
+      if (!tokens.length) {
+        await recordStatus("no_device", 0, 0);
+        return { sent: false, count: 0 };
+      }
 
-      const title = `Collection delay on ${streetName || 'your street'}`;
-      const body = reason
-        ? `BBMP collection update: ${reason}`
-        : 'Collection for your street was delayed due to a route issue.';
       const results = await Promise.allSettled(
         tokens.map((token) =>
           firebase.messaging().send({
             data: {
-              type: 'waste_route_issue',
-              title,
-              body,
-              street: String(streetName || current.street || ''),
-              reason: String(reason || ''),
-              driverId: String(driverId || ''),
-              timestamp: new Date().toISOString(),
+              type: rawType,
+              title: cleanTitle,
+              body: cleanBody,
+              street: streetValue,
+              reason: String(reason || ""),
+              driverId: cleanDriverId,
+              timestamp,
             },
-            notification: { title, body },
+            notification: { title: cleanTitle, body: cleanBody },
+            android: {
+              priority: "high",
+              notification: {
+                channelId: "service_updates_channel",
+                sound: "default",
+              },
+            },
+            webpush: {
+              notification: {
+                title: cleanTitle,
+                body: cleanBody,
+                icon: "/resident/icons/icon-192.png",
+                badge: "/resident/icons/icon-192.png",
+                tag: rawType || "trashbuddy-update",
+              },
+              fcmOptions: { link: "/resident/" },
+            },
             token,
           }),
         ),
       );
-      const count = results.filter((r) => r.status === 'fulfilled').length;
+      const count = results.filter((r) => r.status === "fulfilled").length;
+      await recordStatus(count > 0 ? "accepted" : "failed", count, tokens.length);
       return { sent: count > 0, count };
     } catch (_) {
       return { sent: false, count: 0 };
     }
+  }
+
+  async sendRouteIssueNotification(resident, driverId, streetName, reason, customTitle = "") {
+    const title = String(customTitle || "").trim() || `Collection delay on ${streetName || "your street"}`;
+    const body = reason
+      ? `BBMP collection update: ${reason}`
+      : "Collection for your street was delayed due to a route issue.";
+    return this.sendResidentPushAlert(resident, {
+      type: "waste_route_issue",
+      title,
+      body,
+      streetName,
+      reason,
+      driverId,
+    });
+  }
+
+  async sendCollectionCompletedNotification(resident, driverId, streetName, note = "") {
+    const label = streetName || "your street";
+    const title = `Waste collected on ${label}`;
+    const body = note
+      ? `BBMP collection completed on ${label}: ${note}`
+      : `Your assigned BBMP vehicle has completed waste collection on ${label}.`;
+    return this.sendResidentPushAlert(resident, {
+      type: "waste_collection_completed",
+      title,
+      body,
+      streetName: label,
+      reason: note,
+      driverId,
+    });
   }
 }
 module.exports = new NotificationService();

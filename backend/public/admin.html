@@ -218,7 +218,7 @@
       <button class="btn btn-secondary" type="button" data-admin-page="overview" aria-current="page">Overview</button>
       <button class="btn btn-secondary" type="button" data-admin-page="residents">Residents</button>
       <button class="btn btn-secondary" type="button" data-admin-page="ai-operations">AI operations</button>
-      <button class="btn btn-secondary" type="button" data-admin-page="ai-test">AI test</button>
+      <button class="btn btn-secondary" type="button" data-admin-page="ai-analytics">AI analytics</button>
       <button class="btn btn-secondary hidden" type="button" id="otpPageTab" data-admin-page="otp">OTP requests</button>
     </nav>
 
@@ -309,6 +309,55 @@
         <div id="aiZonesList" class="muted" style="margin-top:12px">Choose a rider to view coverage zones.</div>
       </section>
       <section class="card" style="margin-top:16px"><span class="eyebrow">Service desk</span><h2>Resident requests</h2><p class="card-description">Review missed collections and service issues sent through TrashBuddy.</p><div id="aiRequestsList" class="muted">Loading requests…</div></section>
+    </section>
+    <section id="aiAnalyticsPage" class="hidden">
+      <div class="topbar" style="margin-bottom:12px">
+        <div>
+          <span class="eyebrow">Live platform intelligence</span>
+          <h2 style="margin:4px 0 0">AI analytics dashboard</h2>
+        </div>
+        <button class="btn btn-secondary" type="button" id="refreshAiAnalyticsBtn">Refresh metrics</button>
+      </div>
+      <div class="overview-stats" aria-label="AI analytics overview">
+        <div><span>Total users</span><strong id="aiStatUsers">—</strong><small id="aiStatResidentsDetail">Residents & riders</small></div>
+        <div><span>Riders completed today</span><strong id="aiStatRidersDone">—</strong><small id="aiStatRidersDetail">Active tracking</small></div>
+        <div><span>Coverage</span><strong id="aiStatCoverage">—</strong><small id="aiStatCoverageDetail">Streets & zones</small></div>
+        <div><span>Service requests</span><strong id="aiStatRequests">—</strong><small id="aiStatRequestsDetail">Open vs resolved</small></div>
+      </div>
+      <div class="admin-grid">
+        <section class="card">
+          <span class="eyebrow">Gemini copilot</span>
+          <h2>Ask analytics & run admin actions</h2>
+          <p class="card-description">Ask any question about riders, residents, coverage, or service requests—or ask the assistant to send a test push notification to a resident (with confirmation).</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 14px" id="aiAnalyticsPresets">
+            <button class="btn btn-secondary" type="button" data-ai-preset="How many riders completed their task today?">How many riders completed their task today?</button>
+            <button class="btn btn-secondary" type="button" data-ai-preset="How many residents and riders are active right now?">Active residents & riders</button>
+            <button class="btn btn-secondary" type="button" data-ai-preset="Show open service requests by category and locality">Open requests breakdown</button>
+            <button class="btn btn-secondary" type="button" data-ai-preset="Show any high-severity or unassigned open service requests">High-severity / unassigned</button>
+            <button class="btn btn-secondary" type="button" data-ai-preset="Is it possible for you to send a test notification to one of the users?">Send a test notification</button>
+            <button class="btn btn-secondary" type="button" data-ai-preset="Broadcast a 30-minute delay alert to a locality">Broadcast delay alert</button>
+          </div>
+          <div id="aiAnalyticsChatLog" style="display:flex;flex-direction:column;gap:10px;max-height:380px;overflow-y:auto;margin-bottom:12px">
+            <p class="muted">Ask a question above or type your own prompt below.</p>
+          </div>
+          <label for="aiAnalyticsPrompt">Prompt</label>
+          <textarea id="aiAnalyticsPrompt" rows="2" maxlength="1000" placeholder="e.g. How many riders completed their task today? or Send a test notification to…"></textarea>
+          <div class="actions">
+            <button class="btn btn-primary" type="button" id="runAiAnalyticsChat">Ask AI</button>
+            <button class="btn btn-secondary" type="button" id="startAiAnalyticsVoice">Start Live voice</button>
+            <button class="btn btn-secondary" type="button" id="stopAiAnalyticsVoice" disabled>Stop voice</button>
+            <button class="btn btn-secondary" type="button" id="clearAiAnalyticsChat">Clear chat</button>
+            <span class="chip" id="aiAnalyticsVoiceState">Voice idle</span>
+          </div>
+          <div id="aiAnalyticsChatStatus" class="muted" role="status" aria-live="polite" style="margin-top:8px"></div>
+        </section>
+        <section class="card">
+          <span class="eyebrow">Daily progress (IST)</span>
+          <h2>Rider task completion today</h2>
+          <p class="card-description">Assigned active streets vs. streets marked completed today.</p>
+          <div id="aiAnalyticsRiderProgress" class="muted">Loading rider progress…</div>
+        </section>
+      </div>
     </section>
     <section id="aiTestPage" class="hidden">
       <section class="card">
@@ -551,13 +600,14 @@
     let activeAdminPage = 'overview';
     async function showAdminPage(page, updateLocation = true) {
       if (page === 'otp' && !window._mockOtpEnabled) page = 'overview';
-      if (!['overview', 'residents', 'otp', 'ai-operations', 'ai-test'].includes(page)) page = 'overview';
-      if (activeAdminPage === 'ai-test' && page !== 'ai-test') stopAiLive();
+      if (!['overview', 'residents', 'otp', 'ai-operations', 'ai-analytics', 'ai-test'].includes(page)) page = 'overview';
+      if ((activeAdminPage === 'ai-test' || activeAdminPage === 'ai-analytics') && page !== activeAdminPage) stopAiLive();
       activeAdminPage = page;
       document.getElementById('overviewPage').classList.toggle('hidden', page !== 'overview');
       document.getElementById('residentsPage').classList.toggle('hidden', page !== 'residents');
       document.getElementById('otpPage').classList.toggle('hidden', page !== 'otp');
       document.getElementById('aiOperationsPage').classList.toggle('hidden', page !== 'ai-operations');
+      document.getElementById('aiAnalyticsPage').classList.toggle('hidden', page !== 'ai-analytics');
       document.getElementById('aiTestPage').classList.toggle('hidden', page !== 'ai-test');
       document.querySelectorAll('[data-admin-page]').forEach((button) => {
         if (button.dataset.adminPage === page) button.setAttribute('aria-current', 'page');
@@ -569,6 +619,7 @@
       if (page === 'residents') await loadResidentsPage();
       if (page === 'otp') await loadMockOtpRequests();
       if (page === 'ai-operations') await loadAiOperations();
+      if (page === 'ai-analytics') await loadAiAnalyticsPage();
       if (page === 'ai-test') await loadAiTestTargets();
     }
     document.querySelectorAll('[data-admin-page]').forEach((button) => {
@@ -705,25 +756,163 @@
       button.disabled=true;button.textContent='Testing…';status.textContent='Sending prompt to Gemini and running allowed tools…';result.classList.add('hidden');
       try{
         const response=await api('/api/admin/ai/test',{method:'POST',body:JSON.stringify({role:document.getElementById('aiTestRole').value,targetId,prompt})});
-        document.getElementById('aiTestAnswer').textContent=response.data.answer||'No response text.';
+        document.getElementById('aiTestAnswer').innerHTML=renderSafeMarkdown(response.data.answer||'No response text.');
         document.getElementById('aiTestTools').innerHTML=(response.data.toolCalls||[]).map(call=>`<details class="item"><summary>${escapeHtml(call.name)} · ${call.ok?'success':'failed'}${call.dryRun?' · dry run':''}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(JSON.stringify(call.result??call.error,null,2))}</pre></details>`).join('')||'<p class="muted">Gemini answered without calling a tool.</p>';
         result.classList.remove('hidden');status.textContent=`Test complete for ${response.data.role}: ${response.data.target.name||response.data.target.id}.`;
       }catch(error){status.textContent=`Test failed: ${error.message}`;}
       finally{button.disabled=false;button.textContent='Run test';}
     };
 
+    function renderSafeMarkdown(text){
+      const inline=(s)=>escapeHtml(s)
+        .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
+        .replace(/\*([^*]+)\*/g,'<em>$1</em>')
+        .replace(/`([^`]+)`/g,'<code>$1</code>');
+      const lines=String(text||'').replace(/\r\n/g,'\n').split('\n');
+      const out=[];
+      let inList=false;
+      for(const raw of lines){
+        const line=raw.trim();
+        if(!line){if(inList){out.push('</ul>');inList=false;}continue;}
+        const li=line.match(/^[-*•]\s+(.+)$/);
+        if(li){
+          if(!inList){out.push('<ul style="margin:6px 0;padding-left:18px">');inList=true;}
+          out.push(`<li style="margin-bottom:3px">${inline(li[1])}</li>`);
+        }else{
+          if(inList){out.push('</ul>');inList=false;}
+          out.push(`<p style="margin:4px 0">${inline(line)}</p>`);
+        }
+      }
+      if(inList)out.push('</ul>');
+      return out.join('');
+    }
+
+    let aiAnalyticsHistory=[];
+    async function loadAiAnalyticsPage(){
+      const progressBox=document.getElementById('aiAnalyticsRiderProgress');
+      try{
+        const res=await api('/api/admin/ai/analytics');
+        const d=res.data||{};
+        document.getElementById('aiStatUsers').textContent=d.totalUsers??0;
+        document.getElementById('aiStatResidentsDetail').textContent=`${d.residents?.total??0} residents (${d.residents?.geocoded??0} geocoded) · ${d.riders?.total??0} riders`;
+        document.getElementById('aiStatRidersDone').textContent=`${d.riders?.completedAllTasksToday??0} / ${d.riders?.total??0}`;
+        document.getElementById('aiStatRidersDetail').textContent=`${d.riders?.activeTracking??0} active tracking · ${d.riders?.enabled??0} enabled`;
+        document.getElementById('aiStatCoverage').textContent=`${d.coverage?.activeStreets??0} streets`;
+        document.getElementById('aiStatCoverageDetail').textContent=`${d.coverage?.activeZones??0} active zones · ${d.assignments?.totalAssigned??0} assigned`;
+        const openCount=(d.serviceRequests?.byStatus?.open||0)+(d.serviceRequests?.byStatus?.acknowledged||0)+(d.serviceRequests?.byStatus?.in_progress||0);
+        document.getElementById('aiStatRequests').textContent=d.serviceRequests?.total??0;
+        document.getElementById('aiStatRequestsDetail').textContent=`${openCount} open · ${d.serviceRequests?.byStatus?.resolved??0} resolved`;
+
+        const list=d.riders?.list||[];
+        if(!list.length){
+          progressBox.innerHTML='<p class="muted">No riders configured.</p>';
+        }else{
+          progressBox.innerHTML=list.map(r=>{
+            const statusText=r.allStreetsCompletedToday?'Completed':(r.completedStreetsToday>0?'In progress':'Not started');
+            const chipClass=r.allStreetsCompletedToday?'chip':'chip muted';
+            return `<div class="item" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><strong>${escapeHtml(r.name||r.id)}</strong> <small class="muted">${escapeHtml(r.vehicleNumber||'')}</small><div class="muted">${r.completedStreetsToday||0} of ${r.assignedStreets||0} streets completed today</div></div><span class="${chipClass}">${statusText}</span></div>`;
+          }).join('');
+        }
+      }catch(error){
+        progressBox.innerHTML=`<p class="muted">Could not load analytics: ${escapeHtml(error.message)}</p>`;
+      }
+    }
+
+    function renderAiAnalyticsChat(){
+      const log=document.getElementById('aiAnalyticsChatLog');
+      if(!aiAnalyticsHistory.length){
+        log.innerHTML='<p class="muted">Ask a question above or type your own prompt below.</p>';
+        return;
+      }
+      log.innerHTML=aiAnalyticsHistory.map(entry=>{
+        if(entry.role==='user'){
+          return `<div class="item" style="background:#f6f8f5"><strong>You</strong><p style="margin:4px 0">${escapeHtml(entry.text)}</p></div>`;
+        }
+        const toolsHtml=(entry.toolCalls||[]).map(call=>`<details style="margin-top:6px"><summary class="muted">${escapeHtml(call.name)} · ${call.ok?'success':'failed'}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px">${escapeHtml(JSON.stringify(call.result??call.error,null,2))}</pre></details>`).join('');
+        return `<div class="item"><strong>TrashBuddy AI</strong><div>${renderSafeMarkdown(entry.text)}</div>${toolsHtml}</div>`;
+      }).join('');
+      log.scrollTop=log.scrollHeight;
+    }
+
+    async function sendAiAnalyticsPrompt(rawPrompt){
+      const input=document.getElementById('aiAnalyticsPrompt');
+      const status=document.getElementById('aiAnalyticsChatStatus');
+      const btn=document.getElementById('runAiAnalyticsChat');
+      const prompt=String(rawPrompt??input.value).trim();
+      if(prompt.length<2){status.textContent='Enter a prompt of at least 2 characters.';return;}
+      btn.disabled=true;status.textContent='Asking Gemini…';
+      const priorHistory=aiAnalyticsHistory.filter(m=>!m.isError).map(({role,text})=>({role,text}));
+      aiAnalyticsHistory.push({role:'user',text:prompt});
+      input.value='';
+      renderAiAnalyticsChat();
+      try{
+        const res=await api('/api/admin/ai/test',{method:'POST',body:JSON.stringify({role:'admin',targetId:'admin',prompt,history:priorHistory})});
+        aiAnalyticsHistory.push({role:'assistant',text:res.data?.answer||'No response text.',toolCalls:res.data?.toolCalls||[]});
+        renderAiAnalyticsChat();
+        status.textContent='';
+      }catch(error){
+        aiAnalyticsHistory.push({role:'assistant',text:`Error: ${error.message}`,toolCalls:[],isError:true});
+        renderAiAnalyticsChat();
+        status.textContent=`Failed: ${error.message}`;
+      }finally{
+        btn.disabled=false;
+      }
+    }
+
+    document.getElementById('refreshAiAnalyticsBtn').onclick=()=>loadAiAnalyticsPage();
+    document.getElementById('runAiAnalyticsChat').onclick=()=>sendAiAnalyticsPrompt();
+    document.getElementById('clearAiAnalyticsChat').onclick=()=>{aiAnalyticsHistory=[];renderAiAnalyticsChat();document.getElementById('aiAnalyticsChatStatus').textContent='';};
+    document.getElementById('aiAnalyticsPresets').addEventListener('click',(e)=>{
+      const btn=e.target.closest('[data-ai-preset]');
+      if(btn)sendAiAnalyticsPrompt(btn.dataset.aiPreset);
+    });
+
     let aiLiveSocket=null, aiLiveStream=null, aiLiveContext=null, aiLiveProcessor=null, aiLiveSource=null;
     let aiLiveOpenTimer=null, aiLiveSetupTimer=null, aiLiveFailure='', aiLiveSetupComplete=false, aiLiveIntentionalClose=false;
     let aiLiveSources=[], aiLiveNextPlayAt=0, aiLiveLatestSpeech='', aiLiveLastSpeechAt=0, aiLiveFirstAudioPending=false;
-    const aiLiveToolNames={getAdminAnalytics:'Admin analytics',getVehicleStatus:'Vehicle status',getAssignedRoute:'Assigned route',getPendingRequests:'Pending requests',prepareMissedCollectionReport:'Prepare missed-collection report',prepareCollectionStatusUpdate:'Prepare collection update',prepareServiceRequestStatusUpdate:'Prepare request status update',confirmPreparedAction:'Confirm spoken action',cancelPreparedAction:'Cancel prepared action'};
-    function setAiLiveState(label, status){document.getElementById('aiLiveState').textContent=label;document.getElementById('aiLiveStatus').textContent=status||label;}
+    let aiLiveMode='test', aiLiveTarget={role:'admin',targetId:'admin'};
+    const aiLiveToolNames={getAdminAnalytics:'Admin analytics',listResidents:'List residents',sendTestNotification:'Send test notification',listOpenRequests:'List open requests',syncAutoAssignments:'Sync auto-assignments',sendDelayBroadcast:'Send delay broadcast',getVehicleStatus:'Vehicle status',getTodayCollectionStatus:'Today collection status',getAssignedRoute:'Assigned route',getPendingRequests:'Pending requests',prepareMissedCollectionReport:'Prepare missed-collection report',prepareCollectionStatusUpdate:'Prepare collection update',prepareServiceRequestStatusUpdate:'Prepare request status update',confirmPreparedAction:'Confirm spoken action',cancelPreparedAction:'Cancel prepared action'};
+    function setAiLiveState(label, status){
+      if(aiLiveMode==='analytics'){
+        document.getElementById('aiAnalyticsVoiceState').textContent=label;
+        document.getElementById('aiAnalyticsChatStatus').textContent=status||label;
+        return;
+      }
+      document.getElementById('aiLiveState').textContent=label;
+      document.getElementById('aiLiveStatus').textContent=status||label;
+    }
     function addAiLiveLine(who,text){
+      const chunk=String(text||'');
+      if(!chunk)return;
+      if(aiLiveMode==='analytics'){
+        const role=who==='You'?'user':'assistant';
+        const last=aiAnalyticsHistory[aiAnalyticsHistory.length-1];
+        if(last&&last.role===role&&last.isVoice){
+          last.text=`${last.text}${chunk}`;
+        }else{
+          aiAnalyticsHistory.push({role,text:chunk,toolCalls:[],isVoice:true});
+        }
+        renderAiAnalyticsChat();
+        return;
+      }
       const box=document.getElementById('aiLiveTranscript');
       if(box.textContent==='Transcript and assistant replies will appear here.')box.textContent='';
       const row=document.createElement('div');row.style.marginBottom='8px';
-      const strong=document.createElement('strong');strong.textContent=`${who}: `;row.appendChild(strong);row.appendChild(document.createTextNode(String(text||'')));box.appendChild(row);box.scrollTop=box.scrollHeight;
+      const strong=document.createElement('strong');strong.textContent=`${who}: `;row.appendChild(strong);row.appendChild(document.createTextNode(chunk));box.appendChild(row);box.scrollTop=box.scrollHeight;
     }
     function addAiLiveTool(name,result,error){
+      if(aiLiveMode==='analytics'){
+        const last=aiAnalyticsHistory[aiAnalyticsHistory.length-1];
+        const call={name,ok:!error,result,error};
+        if(last&&last.role==='assistant'){
+          last.toolCalls=last.toolCalls||[];
+          last.toolCalls.push(call);
+        }else{
+          aiAnalyticsHistory.push({role:'assistant',text:'',toolCalls:[call],isVoice:true});
+        }
+        renderAiAnalyticsChat();
+        return;
+      }
       const row=document.createElement('div');row.className='item';
       const label=document.createElement('strong');label.textContent=aiLiveToolNames[name]||name;row.appendChild(label);
       const detail=document.createElement('div');detail.className='muted';detail.textContent=error||JSON.stringify(result);row.appendChild(detail);
@@ -758,7 +947,7 @@
     function stopAiLivePlayback(){for(const source of aiLiveSources){try{source.stop();}catch{}}aiLiveSources=[];if(aiLiveContext)aiLiveNextPlayAt=aiLiveContext.currentTime;}
     async function sendAiLiveToolCalls(calls){
       if(!aiLiveSocket||aiLiveSocket.readyState!==WebSocket.OPEN)return;
-      const role=document.getElementById('aiTestRole').value,targetId=document.getElementById('aiTestTarget').value;
+      const role=aiLiveTarget.role,targetId=aiLiveTarget.targetId;
       const responses=[];
       for(const call of calls){
         const name=call.name||'unknown';let result,error;
@@ -786,19 +975,43 @@
       if(aiLiveContext){const context=aiLiveContext;aiLiveContext=null;try{await context.close();}catch{}}
       document.getElementById('aiTestRole').disabled=false;document.getElementById('aiTestTarget').disabled=false;
       document.getElementById('startAiLive').disabled=false;document.getElementById('stopAiLive').disabled=true;
-      if(!preserveStatus&&document.getElementById('aiLiveState').textContent!=='Not connected')setAiLiveState('Disconnected','Live voice test stopped.');
+      document.getElementById('startAiAnalyticsVoice').disabled=false;document.getElementById('stopAiAnalyticsVoice').disabled=true;
+      if(!preserveStatus){
+        if(aiLiveMode==='analytics'&&document.getElementById('aiAnalyticsVoiceState').textContent!=='Voice idle')setAiLiveState('Voice idle','Live voice stopped.');
+        else if(aiLiveMode==='test'&&document.getElementById('aiLiveState').textContent!=='Not connected')setAiLiveState('Disconnected','Live voice test stopped.');
+      }
     }
     document.getElementById('stopAiLive').onclick=()=>stopAiLive();
-    document.getElementById('startAiLive').onclick=async()=>{
-      const start=document.getElementById('startAiLive'),stop=document.getElementById('stopAiLive');
-      const role=document.getElementById('aiTestRole').value,targetId=document.getElementById('aiTestTarget').value;
+    document.getElementById('stopAiAnalyticsVoice').onclick=()=>stopAiLive();
+    document.getElementById('startAiAnalyticsVoice').onclick=()=>startAiLiveSession({
+      mode:'analytics',
+      role:'admin',
+      targetId:'admin',
+      startBtn:document.getElementById('startAiAnalyticsVoice'),
+      stopBtn:document.getElementById('stopAiAnalyticsVoice'),
+    });
+    document.getElementById('startAiLive').onclick=()=>startAiLiveSession({
+      mode:'test',
+      role:document.getElementById('aiTestRole').value,
+      targetId:document.getElementById('aiTestTarget').value,
+      startBtn:document.getElementById('startAiLive'),
+      stopBtn:document.getElementById('stopAiLive'),
+    });
+    async function startAiLiveSession({mode,role,targetId,startBtn,stopBtn}){
+      await stopAiLive(true);
+      aiLiveMode=mode;
+      aiLiveTarget={role,targetId};
+      const start=startBtn,stop=stopBtn;
       if(!targetId){setAiLiveState('Select account','Choose a resident or rider above first.');return;}
       if(!navigator.mediaDevices?.getUserMedia||!window.WebSocket){setAiLiveState('Unsupported browser','Use a modern browser with microphone access.');return;}
       aiLiveFailure='';
       aiLiveSetupComplete=false;aiLiveIntentionalClose=false;
-      start.disabled=true;document.getElementById('aiTestRole').disabled=true;document.getElementById('aiTestTarget').disabled=true;
-      document.getElementById('aiLiveTranscript').textContent='';document.getElementById('aiLiveTools').replaceChildren();
-      document.getElementById('aiLiveLatency').textContent='First-audio latency: —';
+      start.disabled=true;
+      if(mode==='test'){
+        document.getElementById('aiTestRole').disabled=true;document.getElementById('aiTestTarget').disabled=true;
+        document.getElementById('aiLiveTranscript').textContent='';document.getElementById('aiLiveTools').replaceChildren();
+        document.getElementById('aiLiveLatency').textContent='First-audio latency: —';
+      }
       setAiLiveState('Microphone','Waiting for microphone permission…');
       try{
         let micTimedOut=false;

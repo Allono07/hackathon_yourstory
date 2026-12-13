@@ -14,18 +14,24 @@ const COMMON_TOOLS=[
   {name:'prepareServiceRequestStatusUpdate',description:'Prepare marking an assigned service request as in_progress or resolved. Read the request and target status aloud and wait for a clear spoken yes before calling confirmPreparedAction.',parameters:{type:'OBJECT',properties:{requestId:{type:'STRING'},status:{type:'STRING',enum:['in_progress','resolved']},note:{type:'STRING',maxLength:1000}},required:['requestId','status']}},
   {name:'confirmPreparedAction',description:'Commit the one prepared action only after the user clearly confirmed it in their latest spoken response. Include their latest spoken words verbatim in spokenConfirmation. Never call this based on the original request alone.',parameters:{type:'OBJECT',properties:{confirmationId:{type:'STRING'},spokenConfirmation:{type:'STRING',description:'Latest user utterance verbatim, from input transcription.'}},required:['confirmationId','spokenConfirmation']}},
   {name:'cancelPreparedAction',description:'Cancel the prepared action if the user declines or changes their mind.',parameters:{type:'OBJECT',properties:{confirmationId:{type:'STRING'}},required:['confirmationId']}},
-  {name:'getAdminAnalytics',description:'Read platform-wide TrashBuddy analytics for admin: total users, residents, localities, riders, active tracking, assignments, coverage zones, and service request counts.',parameters:{type:'OBJECT',properties:{},required:[]}},
+  {name:'getAdminAnalytics',description:'Read platform-wide TrashBuddy analytics for admin: total users, residents, localities, riders, today rider task completion, active tracking, assignments, coverage zones, and service request counts.',parameters:{type:'OBJECT',properties:{},required:[]}},
+  {name:'listResidents',description:'List residents with optional search filter and active mobile push device counts.',parameters:{type:'OBJECT',properties:{search:{type:'STRING'},limit:{type:'INTEGER'}},required:[]}},
+  {name:'sendTestNotification',description:'Send a test push notification to a resident. Preview with confirm=false first, then call with confirm=true only after the admin confirms.',parameters:{type:'OBJECT',properties:{residentId:{type:'STRING'},query:{type:'STRING'},channel:{type:'STRING',enum:['push','web_push']},confirm:{type:'BOOLEAN'}},required:[]}},
+  {name:'getTodayCollectionStatus',description:'Check whether the selected resident’s street was collected today (IST), at what time, or if a route issue was logged.',parameters:{type:'OBJECT',properties:{},required:[]}},
+  {name:'listOpenRequests',description:'List open, acknowledged, or in-progress service requests with age, severity, locality, and assigned rider.',parameters:{type:'OBJECT',properties:{status:{type:'STRING',enum:['open','acknowledged','in_progress']},severity:{type:'STRING',enum:['low','medium','high','critical']},unassignedOnly:{type:'BOOLEAN'},limit:{type:'INTEGER'}},required:[]}},
+  {name:'syncAutoAssignments',description:'Run auto-geo resident-to-rider assignment sync. Preview with confirm=false first, then call confirm=true after admin confirmation.',parameters:{type:'OBJECT',properties:{confirm:{type:'BOOLEAN'}},required:[]}},
+  {name:'sendDelayBroadcast',description:'Broadcast a collection delay or service push alert to all residents (set allUsers=true or omit locality/street) or to residents in a specific locality or street. Preview with confirm=false first, then call confirm=true after admin confirmation.',parameters:{type:'OBJECT',properties:{locality:{type:'STRING'},street:{type:'STRING'},allUsers:{type:'BOOLEAN'},title:{type:'STRING'},message:{type:'STRING'},confirm:{type:'BOOLEAN'}},required:['message']}},
 ];
 
 function toolsFor(role){
-  if(role==='admin')return [COMMON_TOOLS[8]];
-  return role==='resident'?[COMMON_TOOLS[0],COMMON_TOOLS[1],COMMON_TOOLS[6],COMMON_TOOLS[7]]
+  if(role==='admin')return [COMMON_TOOLS[8],COMMON_TOOLS[9],COMMON_TOOLS[10],COMMON_TOOLS[12],COMMON_TOOLS[13],COMMON_TOOLS[14]];
+  return role==='resident'?[COMMON_TOOLS[0],COMMON_TOOLS[11],COMMON_TOOLS[1],COMMON_TOOLS[6],COMMON_TOOLS[7]]
     :[COMMON_TOOLS[2],COMMON_TOOLS[3],COMMON_TOOLS[4],COMMON_TOOLS[5],COMMON_TOOLS[6],COMMON_TOOLS[7]];
 }
 
 function instructions(role){
   if(role==='admin'){
-    return 'You are TrashBuddy Admin Analytics Assistant on the web admin dashboard. Answer questions concisely in Kannada, Hindi, English, or code-switched speech using getAdminAnalytics for live user, resident, rider, zone, assignment, and service request numbers. Only state numbers returned by the tool.';
+    return 'You are TrashBuddy Admin Analytics Assistant on the web admin dashboard. Answer questions concisely in Kannada, Hindi, English, or code-switched speech using getAdminAnalytics for live metrics, listResidents / sendTestNotification to look up or notify a resident, listOpenRequests for open tickets, syncAutoAssignments for geo sync, and sendDelayBroadcast to notify either a specific locality/street or all users (allUsers=true) after previewing (confirm=false) and getting explicit confirmation (confirm=true). Only state numbers returned by tools for live metrics.';
   }
   const base='You are TrashBuddy, a concise, friendly voice assistant for Bengaluru civic waste collection. Respond naturally to Kannada, Hindi, English, and code-switched speech. Keep replies short and use only backend tool results for operational facts. Never invent vehicle locations, assignments, routes, or request status.';
   return role==='resident'
@@ -103,7 +109,13 @@ async function runTool({adminToken,role,targetId,name,args={},spokenText=''}){
   const target=await getTarget(role,targetId);
   if(!target)throw Object.assign(new Error(`Selected ${role} was not found`),{statusCode:404});
   if(role==='admin'&&name==='getAdminAnalytics')return ai.getAdminAnalytics();
+  if(role==='admin'&&name==='listResidents')return ai.adminListResidents(args||{});
+  if(role==='admin'&&name==='sendTestNotification')return ai.adminSendTestNotification(args||{});
+  if(role==='admin'&&name==='listOpenRequests')return ai.adminListOpenRequests(args||{});
+  if(role==='admin'&&name==='syncAutoAssignments')return ai.adminSyncAutoAssignments(args||{});
+  if(role==='admin'&&name==='sendDelayBroadcast')return ai.adminSendDelayBroadcast(args||{});
   if(role==='resident'&&name==='getVehicleStatus')return ai.residentVehicleStatus(targetId);
+  if(role==='resident'&&name==='getTodayCollectionStatus')return ai.residentTodayCollectionStatus(targetId);
   if(role==='rider'&&name==='getAssignedRoute'){const streets=await ai.riderStreets(targetId);return {count:streets.length,streets};}
   if(role==='rider'&&name==='getPendingRequests'){const requests=await ai.pendingRequests(targetId);return {count:requests.length,requests};}
   if(role==='resident'&&name==='prepareMissedCollectionReport'){

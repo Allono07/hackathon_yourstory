@@ -11,6 +11,16 @@ router.get(
     res.json({ data: await store.claimProfile(req.identity.user) }),
   ),
 );
+router.get(
+  "/notifications",
+  asyncHandler(async (req, res) => {
+    const resident = await store.getByAuth(req.identity.user.id);
+    if (!resident)
+      return res.status(404).json({ message: "Complete your profile first" });
+    const ai = require("../services/aiPilotService");
+    res.json({ data: await ai.residentNotificationCenter(resident) });
+  }),
+);
 router.post(
   "/profile",
   asyncHandler(async (req, res) => {

@@ -175,6 +175,7 @@ class AiVoiceService {
   bool _assistantSpeaking = false;
   bool _assistantTurnComplete = false;
   bool _toolCallInProgress = false;
+  int _sessionGeneration = 0;
   DateTime? _playbackEndsAt;
   Timer? _setupTimer;
   Timer? _transcriptionTimer;
@@ -223,13 +224,16 @@ class AiVoiceService {
   }
 
   Future<void> start() async {
+    final generation = ++_sessionGeneration;
     try {
       await _stoppingFuture;
+      if (generation != _sessionGeneration || _disposed || _closing) return;
       _failed = false;
       _setupComplete = false;
       _resetSessionState();
       onState(AiVoiceState.connecting, 'Preparing your private voice session…');
       final permission = await Permission.microphone.request();
+      if (generation != _sessionGeneration || _disposed || _closing) return;
       if (!permission.isGranted) {
         throw ApiException(
           permission.isPermanentlyDenied
@@ -242,6 +246,7 @@ class AiVoiceService {
         'POST',
         '/api/ai/session/resident',
       );
+      if (generation != _sessionGeneration || _disposed || _closing) return;
       final token = session['token']?.toString();
       final setup = session['setup'];
       if (token == null || setup is! Map) {
@@ -255,23 +260,39 @@ class AiVoiceService {
             '/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained',
         queryParameters: {'access_token': token},
       );
-      _socket = await WebSocket.connect(uri.toString()).timeout(
+      final socket = await WebSocket.connect(uri.toString()).timeout(
         const Duration(seconds: 20),
         onTimeout: () =>
             throw TimeoutException('Gemini Live took too long to connect.'),
       );
-      _socket!.pingInterval = const Duration(seconds: 20);
-      _socket!.listen(
+      if (generation != _sessionGeneration || _disposed || _closing) {
+        unawaited(
+          socket
+              .close(
+                WebSocketStatus.normalClosure,
+                'Resident ended voice session',
+              )
+              .timeout(const Duration(seconds: 2))
+              .catchError((_) {}),
+        );
+        return;
+      }
+      _socket = socket;
+      socket.pingInterval = const Duration(seconds: 20);
+      socket.listen(
         _handleFrame,
         onError: (Object error) {
+          if (generation != _sessionGeneration || _closing || _disposed) return;
           debugPrint('[AiVoiceService] WebSocket error: $error');
           _fail('Voice connection error: $error');
         },
         onDone: () {
-          if (!_closing && !_disposed) {
-            final socket = _socket;
-            final code = socket?.closeCode;
-            final reason = socket?.closeReason?.trim() ?? '';
+          if (generation == _sessionGeneration &&
+              !_closing &&
+              !_disposed &&
+              !_failed) {
+            final code = socket.closeCode;
+            final reason = socket.closeReason?.trim() ?? '';
             debugPrint(
               '[AiVoiceService] WebSocket closed: code=$code reason=$reason',
             );
@@ -295,13 +316,17 @@ class AiVoiceService {
       );
       _send({'setup': setup});
       _setupTimer = Timer(const Duration(seconds: 20), () {
-        if (!_disposed && !_setupComplete) {
+        if (generation == _sessionGeneration &&
+            !_disposed &&
+            !_closing &&
+            !_setupComplete) {
           _fail(
             'Gemini connected but did not finish voice setup. Check the model and Gemini API configuration.',
           );
         }
       });
     } catch (error) {
+      if (generation != _sessionGeneration || _disposed || _closing) return;
       _fail(
         error is TimeoutException
             ? error.message ?? 'Connection timed out.'
@@ -507,14 +532,17 @@ class AiVoiceService {
                 _forwardMicrophoneChunk(event);
               }
             },
-            onError: (Object error) =>
-                _fail('Could not read from the microphone: $error'),
+            onError: (Object error) {
+              if (_disposed || _closing || _failed) return;
+              _fail('Could not read from the microphone: $error');
+            },
           );
       await _audioMethodChannel.invokeMethod('start');
       if (_disposed || _closing) return;
       _audioReady = true;
       onState(AiVoiceState.listening, 'Listening · speak naturally');
     } catch (error) {
+      if (_disposed || _closing || _failed) return;
       _fail('Could not start full-duplex voice audio: $error');
     }
   }
@@ -832,7 +860,7 @@ class AiVoiceService {
   }
 
   void _fail(String message) {
-    if (_disposed) return;
+    if (_disposed || _closing || _failed) return;
     _failed = true;
     onState(AiVoiceState.error, message);
     onMessage(message, isError: true);
@@ -840,6 +868,7 @@ class AiVoiceService {
   }
 
   Future<void> stop() {
+    _sessionGeneration++;
     final activeStop = _stoppingFuture;
     if (activeStop != null) return activeStop;
     if (_closing) return Future<void>.value();
@@ -874,19 +903,25 @@ class AiVoiceService {
       if (!_disposed) onConfirmation(null);
     }
     try {
-      await _microphoneSubscription?.cancel();
+      await _microphoneSubscription?.cancel().timeout(
+        const Duration(seconds: 2),
+      );
       _microphoneSubscription = null;
       if (_audioReady) {
         _audioReady = false;
-        await _audioMethodChannel.invokeMethod('stop');
+        await _audioMethodChannel
+            .invokeMethod('stop')
+            .timeout(const Duration(seconds: 2));
       }
       final socket = _socket;
       _socket = null;
       if (socket != null && socket.readyState < WebSocket.closing) {
-        await socket.close(
-          WebSocketStatus.normalClosure,
-          'Resident ended voice session',
-        );
+        await socket
+            .close(
+              WebSocketStatus.normalClosure,
+              'Resident ended voice session',
+            )
+            .timeout(const Duration(seconds: 2));
       }
       _resetSessionState();
       if (!_disposed && !_failed) {
@@ -904,6 +939,7 @@ class AiVoiceService {
 
   Future<void> dispose() async {
     _disposed = true;
+    _sessionGeneration++;
     await stop();
   }
 }

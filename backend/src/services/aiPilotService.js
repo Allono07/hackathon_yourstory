@@ -113,6 +113,75 @@ function residentMatchesStreet(resident, street) {
   return areaHints.some((hint) => residentFull.includes(hint));
 }
 
+async function residentTodayCollectionStatus(residentOrId) {
+  const resident =
+    residentOrId && typeof residentOrId === 'object'
+      ? residentOrId
+      : await store.getResidentById(residentOrId);
+  if (!resident) return { assigned: false, collectedToday: false, eventsToday: [] };
+
+  const assignment = await assignedRider(resident.id);
+  if (!assignment) {
+    return {
+      assigned: false,
+      collectedToday: false,
+      matchingStreets: [],
+      eventsToday: [],
+      summary: 'No rider is currently assigned to your location.',
+    };
+  }
+
+  const streets = await riderStreets(assignment.rider_id);
+  const matchingStreets = streets.filter((s) => residentMatchesStreet(resident, s));
+  const now = Date.now();
+  const istNow = new Date(now + 330 * 60 * 1000);
+  const istMidnightUtc = new Date(
+    Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - 330 * 60 * 1000,
+  ).toISOString();
+
+  let events = await allRows(() =>
+    db()
+      .from('app_collection_events')
+      .select('id,street_id,status,note,created_at')
+      .eq('rider_id', assignment.rider_id)
+      .gte('created_at', istMidnightUtc)
+      .order('created_at', { ascending: false }),
+  );
+
+  if (matchingStreets.length) {
+    const matchIds = new Set(matchingStreets.map((s) => s.id));
+    events = events.filter((ev) => matchIds.has(ev.street_id));
+  }
+
+  const streetById = new Map(streets.map((s) => [s.id, s]));
+  const formattedEvents = events.map((ev) => {
+    const st = streetById.get(ev.street_id);
+    const mins = toIstMinutes(ev.created_at);
+    return {
+      id: ev.id,
+      status: ev.status,
+      streetName: st?.street_name || resident.street || '',
+      locality: st?.locality || resident.locality || '',
+      note: ev.note || '',
+      timeIst: mins !== null ? formatMinutesAsTime(mins) : null,
+      createdAt: ev.created_at,
+    };
+  });
+
+  const completed = formattedEvents.find((ev) => ev.status === 'completed');
+  const routeIssue = formattedEvents.find((ev) => ev.status !== 'completed');
+  return {
+    assigned: true,
+    riderName: assignment.app_riders?.name || '',
+    vehicleNumber: assignment.app_riders?.vehicle_number || '',
+    matchingStreets: matchingStreets.map((s) => s.street_name),
+    collectedToday: Boolean(completed),
+    completedAtIst: completed?.timeIst || null,
+    routeIssueToday: routeIssue || null,
+    eventsToday: formattedEvents,
+  };
+}
+
 async function assignedRider(residentId) {
   const row = await result(db().from('app_resident_rider_assignments')
     .select('rider_id,app_riders(id,name,vehicle_number)')
@@ -432,6 +501,38 @@ async function findNearbyPromptCandidate(riderId, coords = {}) {
   return { candidate };
 }
 
+async function notifyAssignedStreetResidents(riderId, street, sendFn) {
+  try {
+    const assignments = await result(
+      db()
+        .from('app_resident_rider_assignments')
+        .select('resident_id,app_residents(id,name,street,lane,locality,address,phone_number,communications_enabled,notification_preference,web_calls_enabled)')
+        .eq('rider_id', riderId),
+    );
+    const affected = (assignments || [])
+      .map((a) => a.app_residents)
+      .filter((r) => residentMatchesStreet(r, street));
+    if (!affected.length) return 0;
+    const deliveries = await Promise.allSettled(
+      affected.map((resRow) =>
+        sendFn({
+          id: resRow.id,
+          name: resRow.name,
+          street: resRow.street,
+          locality: resRow.locality,
+          phoneNumber: resRow.phone_number,
+          communicationsEnabled: resRow.communications_enabled !== false,
+          notificationPreference: resRow.notification_preference || 'push',
+          webCallsEnabled: Boolean(resRow.web_calls_enabled),
+        }),
+      ),
+    );
+    return deliveries.filter((d) => d.status === 'fulfilled' && d.value?.sent).length;
+  } catch (_) {
+    return 0;
+  }
+}
+
 async function recordRouteIssue(riderId, input) {
   const streetId = String(input?.streetId || '');
   const street = await result(
@@ -455,41 +556,10 @@ async function recordRouteIssue(riderId, input) {
       .single(),
   );
 
-  let notifiedResidentsCount = 0;
-  try {
-    const assignments = await result(
-      db()
-        .from('app_resident_rider_assignments')
-        .select('resident_id,app_residents(id,name,street,lane,locality,address,phone_number,communications_enabled,notification_preference,web_calls_enabled)')
-        .eq('rider_id', riderId),
-    );
-    const affected = (assignments || [])
-      .map((a) => a.app_residents)
-      .filter((r) => residentMatchesStreet(r, street));
-    if (affected.length) {
-      const notificationService = require('./notificationService');
-      const deliveries = await Promise.allSettled(
-        affected.map((resRow) =>
-          notificationService.sendRouteIssueNotification(
-            {
-              id: resRow.id,
-              name: resRow.name,
-              street: resRow.street,
-              locality: resRow.locality,
-              phoneNumber: resRow.phone_number,
-              communicationsEnabled: resRow.communications_enabled !== false,
-              notificationPreference: resRow.notification_preference || 'push',
-              webCallsEnabled: Boolean(resRow.web_calls_enabled),
-            },
-            riderId,
-            street.street_name,
-            reason,
-          ),
-        ),
-      );
-      notifiedResidentsCount = deliveries.filter((d) => d.status === 'fulfilled' && d.value?.sent).length;
-    }
-  } catch (_) {}
+  const notificationService = require('./notificationService');
+  const notifiedResidentsCount = await notifyAssignedStreetResidents(riderId, street, (resident) =>
+    notificationService.sendRouteIssueNotification(resident, riderId, street.street_name, reason),
+  );
 
   return {
     recorded: true,
@@ -507,8 +577,21 @@ async function recordCollection(riderId, input) {
     .eq('id', streetId).eq('rider_id', riderId).eq('active', true).maybeSingle());
   if (!street) throw Object.assign(new Error('That street is not assigned to your rider account'), { statusCode: 403 });
   const note = String(input.note || '').trim().slice(0,1000);
-  return result(db().from('app_collection_events').insert({ rider_id:riderId, street_id:streetId, status:'completed', note })
+  const event = await result(db().from('app_collection_events').insert({ rider_id:riderId, street_id:streetId, status:'completed', note })
     .select('id,status,created_at,street_id').single());
+
+  const notificationService = require('./notificationService');
+  const streetLabel = street.locality ? `${street.street_name}, ${street.locality}` : street.street_name;
+  const notifiedResidentsCount = await notifyAssignedStreetResidents(riderId, street, (resident) =>
+    notificationService.sendCollectionCompletedNotification(resident, riderId, streetLabel, note),
+  );
+
+  return {
+    ...event,
+    streetName: street.street_name,
+    locality: street.locality || '',
+    notifiedResidentsCount,
+  };
 }
 
 async function getAssignableRiderRequest(riderId, requestId) {
@@ -607,6 +690,7 @@ async function runTool(identity, role, riderId, name, args={}) {
     if(!resident)throw Object.assign(new Error('Complete your resident profile first'),{statusCode:404});
     if(name==='getVehicleStatus')return residentVehicleStatus(resident);
     if(name==='getPredictedArrival')return residentPredictedArrival(resident);
+    if(name==='getTodayCollectionStatus')return residentTodayCollectionStatus(resident);
     if(name==='prepareMissedCollectionReport'){
       return prepareResidentIssueConfirmation(identity, args, 'MISSED_COLLECTION');
     }
@@ -721,7 +805,7 @@ async function getAdminAnalytics() {
     allRows(() => db().from('app_rider_locations').select('rider_id,received_at,state').order('rider_id')),
     allRows(() => db().from('app_resident_rider_assignments').select('resident_id,rider_id,assigned_by').order('resident_id')),
     allRows(() => db().from('app_service_requests').select('id,status,category,assigned_rider_id').order('id')),
-    allRows(() => db().from('app_rider_streets').select('id,active').order('id')),
+    allRows(() => db().from('app_rider_streets').select('id,rider_id,active').order('id')),
   ]);
 
   let zones = [];
@@ -734,11 +818,43 @@ async function getAdminAnalytics() {
     }
   }
 
+  const now = Date.now();
+  const istNow = new Date(now + 330 * 60 * 1000);
+  const istMidnightUtc = new Date(
+    Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - 330 * 60 * 1000,
+  ).toISOString();
+
   let collectionEventsCount = 0;
+  let todayCompletedEvents = [];
   try {
-    const { count } = await db().from('app_collection_events').select('id', { count: 'exact', head: true });
+    const [{ count }, todayRows] = await Promise.all([
+      db().from('app_collection_events').select('id', { count: 'exact', head: true }),
+      allRows(() =>
+        db()
+          .from('app_collection_events')
+          .select('rider_id,street_id,status,created_at')
+          .eq('status', 'completed')
+          .gte('created_at', istMidnightUtc)
+          .order('id'),
+      ),
+    ]);
     collectionEventsCount = Number(count || 0);
+    todayCompletedEvents = todayRows || [];
   } catch (_) {}
+
+  const assignedStreetsByRider = new Map();
+  for (const s of streets) {
+    if (!s.active || !s.rider_id) continue;
+    assignedStreetsByRider.set(s.rider_id, (assignedStreetsByRider.get(s.rider_id) || 0) + 1);
+  }
+  const completedStreetsTodayByRider = new Map();
+  for (const ev of todayCompletedEvents) {
+    if (!ev.rider_id || !ev.street_id) continue;
+    if (!completedStreetsTodayByRider.has(ev.rider_id)) {
+      completedStreetsTodayByRider.set(ev.rider_id, new Set());
+    }
+    completedStreetsTodayByRider.get(ev.rider_id).add(ev.street_id);
+  }
 
   const localityCounts = {};
   let geocoded = 0;
@@ -750,7 +866,6 @@ async function getAdminAnalytics() {
     localityCounts[loc] = (localityCounts[loc] || 0) + 1;
   }
 
-  const now = Date.now();
   let activeTracking = 0;
   let staleTracking = 0;
   for (const loc of riderLocations) {
@@ -778,6 +893,21 @@ async function getAdminAnalytics() {
   }
 
   const enabledRiders = riders.filter((r) => r.enabled).length;
+  const riderListWithProgress = riders.map((r) => {
+    const assignedStreets = assignedStreetsByRider.get(r.id) || 0;
+    const completedStreetsToday = completedStreetsTodayByRider.get(r.id)?.size || 0;
+    return {
+      id: r.id,
+      name: r.name || '',
+      vehicleNumber: r.vehicle_number || '',
+      enabled: Boolean(r.enabled),
+      assignedStreets,
+      completedStreetsToday,
+      allStreetsCompletedToday: assignedStreets > 0 && completedStreetsToday >= assignedStreets,
+    };
+  });
+  const ridersCompletedAllTasksToday = riderListWithProgress.filter((r) => r.allStreetsCompletedToday).length;
+
   return {
     generatedAt: new Date(now).toISOString(),
     totalUsers: residents.length + riders.length,
@@ -796,12 +926,8 @@ async function getAdminAnalytics() {
       disabled: riders.length - enabledRiders,
       activeTracking,
       staleOrStoppedTracking: staleTracking,
-      list: riders.map((r) => ({
-        id: r.id,
-        name: r.name || '',
-        vehicleNumber: r.vehicle_number || '',
-        enabled: Boolean(r.enabled),
-      })),
+      completedAllTasksToday: ridersCompletedAllTasksToday,
+      list: riderListWithProgress,
     },
     assignments: {
       totalAssigned: assignments.length,
@@ -825,4 +951,454 @@ async function getAdminAnalytics() {
   };
 }
 
-module.exports = { assignedRider, residentVehicleStatus, residentPredictedArrival, residentRequests, createRequest, riderStreets, pendingRequests, findNearbyPromptCandidate, resolveAssignedStreet, residentMatchesStreet, recordCollection, recordRouteIssue, updateRiderRequestStatus, getAdminAnalytics, prepareConfirmation, runTool, confirm };
+async function adminListResidents({ search = '', limit = 15 } = {}) {
+  const max = Math.min(Math.max(Number(limit) || 15, 1), 50);
+  const q = String(search || '').trim().toLowerCase();
+  const residents = await store.getAllResidents();
+  const filtered = q
+    ? residents.filter((r) =>
+        [r.name, r.phone, r.street, r.locality, r.id]
+          .filter(Boolean)
+          .some((val) => String(val).toLowerCase().includes(q)),
+      )
+    : residents;
+  const slice = filtered.slice(0, max);
+  const notificationService = require('./notificationService');
+  const enriched = await Promise.all(
+    slice.map(async (r) => {
+      let pushDevicesCount = 0;
+      try {
+        const internal = await store.getResidentInternalById(r.id);
+        if (internal) {
+          const { sessions } = await notificationService.eligible(internal);
+          pushDevicesCount = sessions.filter((s) => s.push_enabled && s.fcm_token).length;
+        }
+      } catch (_) {}
+      return {
+        id: r.id,
+        name: r.name || '',
+        phone: r.phone || '',
+        street: r.street || '',
+        locality: r.locality || '',
+        communicationsEnabled: r.communicationsEnabled !== false,
+        pushDevicesCount,
+      };
+    }),
+  );
+  return { totalMatched: filtered.length, residents: enriched };
+}
+
+async function adminSendTestNotification({ residentId = '', query = '', channel = 'push', confirm = false } = {}) {
+  const notificationService = require('./notificationService');
+  let targetId = String(residentId || '').trim();
+  if (!UUID_RE.test(targetId)) {
+    const searchKey = String(query || residentId || '').trim().toLowerCase();
+    if (!searchKey) {
+      throw Object.assign(new Error('Specify a residentId or resident name/phone'), { statusCode: 400 });
+    }
+    const all = await store.getAllResidents();
+    const matches = all.filter((r) =>
+      [r.name, r.phone].filter(Boolean).some((v) => String(v).toLowerCase().includes(searchKey)),
+    );
+    if (!matches.length) throw Object.assign(new Error(`No resident found matching "${query || residentId}"`), { statusCode: 404 });
+    if (matches.length > 1) {
+      return {
+        sent: false,
+        ambiguous: true,
+        matches: matches.slice(0, 5).map((r) => ({ id: r.id, name: r.name, phone: r.phone, locality: r.locality })),
+        message: 'Multiple residents matched. Ask the admin which one to notify.',
+      };
+    }
+    targetId = matches[0].id;
+  }
+
+  const resident = await store.getResidentInternalById(targetId);
+  if (!resident) throw Object.assign(new Error('Resident not found'), { statusCode: 404 });
+
+  const { sessions } = await notificationService.eligible(resident);
+  const activeSessions = sessions.filter((s) => s.push_enabled && s.fcm_token);
+  const selectedChannel = channel === 'web_push' ? 'web_push' : 'push';
+
+  if (!confirm) {
+    return {
+      sent: false,
+      requiresConfirmation: true,
+      resident: { id: resident.id, name: resident.name || '', phone: resident.phone || '', locality: resident.locality || '' },
+      channel: selectedChannel,
+      eligiblePushDevices: activeSessions.length,
+      message: 'Ask the admin to confirm before sending the test notification.',
+    };
+  }
+
+  if (selectedChannel === 'web_push') {
+    const res = await notificationService.sendTestWebPush(resident);
+    return { sent: Boolean(res.success), channel: 'web_push', resident: { id: resident.id, name: resident.name || '' }, result: res };
+  }
+
+  const device = activeSessions[0];
+  if (!device) {
+    return {
+      sent: false,
+      channel: 'push',
+      resident: { id: resident.id, name: resident.name || '' },
+      error: 'This resident has no active enabled mobile push token.',
+    };
+  }
+  const res = await notificationService.sendTestPush(resident, device.installation_id);
+  return {
+    sent: Boolean(res.success),
+    channel: 'push',
+    resident: { id: resident.id, name: resident.name || '' },
+    installationId: device.installation_id,
+    result: res,
+  };
+}
+
+async function adminListOpenRequests({ status = '', severity = '', unassignedOnly = false, limit = 20 } = {}) {
+  const max = Math.min(Math.max(Number(limit) || 20, 1), 50);
+  const allowedStatuses = ['open', 'acknowledged', 'in_progress'];
+  const statusFilter = allowedStatuses.includes(String(status || '').toLowerCase())
+    ? [String(status).toLowerCase()]
+    : allowedStatuses;
+
+  const [rows, riders] = await Promise.all([
+    allRows(() =>
+      db()
+        .from('app_service_requests')
+        .select('id,category,status,severity,description,street_name,locality,assigned_rider_id,created_at,updated_at')
+        .in('status', statusFilter)
+        .order('created_at', { ascending: true }),
+    ),
+    allRows(() => db().from('app_riders').select('id,name,vehicle_number').order('id')),
+  ]);
+
+  const riderMap = new Map(riders.map((r) => [r.id, r]));
+  const sevFilter = String(severity || '').trim().toLowerCase();
+  const now = Date.now();
+
+  const filtered = rows.filter((r) => {
+    if (sevFilter && String(r.severity || '').toLowerCase() !== sevFilter) return false;
+    if (unassignedOnly && r.assigned_rider_id) return false;
+    return true;
+  });
+
+  return {
+    totalMatched: filtered.length,
+    requests: filtered.slice(0, max).map((r) => {
+      const rider = r.assigned_rider_id ? riderMap.get(r.assigned_rider_id) : null;
+      const ageHours = r.created_at ? Math.round(((now - Date.parse(r.created_at)) / 3600000) * 10) / 10 : null;
+      return {
+        id: r.id,
+        category: r.category,
+        status: r.status,
+        severity: r.severity || 'medium',
+        description: r.description || '',
+        street: r.street_name || '',
+        locality: r.locality || '',
+        assignedRiderId: r.assigned_rider_id || null,
+        assignedRiderName: rider?.name || null,
+        ageHours,
+        createdAt: r.created_at,
+      };
+    }),
+  };
+}
+
+async function adminSyncAutoAssignments({ confirm = false } = {}) {
+  const [residents, assignments] = await Promise.all([
+    allRows(() => db().from('app_residents').select('id').order('id')),
+    allRows(() => db().from('app_resident_rider_assignments').select('resident_id').order('resident_id')),
+  ]);
+  const unassignedCount = Math.max(0, residents.length - assignments.length);
+  if (!confirm) {
+    return {
+      synced: false,
+      requiresConfirmation: true,
+      totalResidents: residents.length,
+      currentlyAssigned: assignments.length,
+      unassignedCount,
+      message: 'Ask the admin to confirm before running auto-geo assignment sync.',
+    };
+  }
+  const assignmentService = require('./riderAssignmentService');
+  const syncResult = await assignmentService.syncAutoAssignments();
+  return { synced: true, ...syncResult };
+}
+
+async function adminSendDelayBroadcast({ locality = '', street = '', allUsers = false, title = '', message = '', confirm = false } = {}) {
+  const locFilter = String(locality || '').trim().toLowerCase();
+  const streetFilter = String(street || '').trim().toLowerCase();
+  const cleanMessage = String(message || '').trim().slice(0, 300);
+  if (cleanMessage.length < 5) {
+    throw Object.assign(new Error('Provide a short broadcast message (at least 5 characters)'), { statusCode: 400 });
+  }
+
+  const allAlias = /^(all|all users|all residents|everyone|everybody)$/i;
+  const broadcastAll =
+    Boolean(allUsers) ||
+    (!locFilter && !streetFilter) ||
+    (allAlias.test(locFilter) && !streetFilter);
+
+  const all = await store.getAllResidents();
+  const matched = broadcastAll
+    ? all
+    : all.filter((r) => {
+        const resLoc = String(r.locality || '').toLowerCase();
+        const resStreet = [r.street, r.lane, r.address].filter(Boolean).join(' ').toLowerCase();
+        const locOk = !locFilter || resLoc.includes(locFilter) || resStreet.includes(locFilter);
+        const streetOk = !streetFilter || resStreet.includes(streetFilter);
+        return locOk && streetOk;
+      });
+
+  const notificationService = require('./notificationService');
+  const internals = await Promise.all(matched.map((r) => store.getResidentInternalById(r.id).catch(() => null)));
+  const validInternals = internals.filter(Boolean);
+  const label = broadcastAll ? 'all residents' : [street, locality].filter(Boolean).join(', ');
+  const customTitle = String(title || '').trim().slice(0, 120);
+  const notificationTitle =
+    customTitle || (broadcastAll ? 'TrashBuddy collection update' : `Collection delay on ${label}`);
+
+  if (!confirm) {
+    let eligibleResidents = 0;
+    for (const res of validInternals) {
+      try {
+        if (await notificationService.hasPushEligibleToken(res)) {
+          eligibleResidents += 1;
+        }
+      } catch (_) {}
+    }
+    return {
+      sent: false,
+      requiresConfirmation: true,
+      scope: broadcastAll ? 'all' : 'location',
+      matchedResidents: validInternals.length,
+      eligiblePushResidents: eligibleResidents,
+      targetLabel: label,
+      titlePreview: notificationTitle,
+      messagePreview: cleanMessage,
+      message: 'Ask the admin to confirm before broadcasting this alert.',
+    };
+  }
+
+  let residentsNotified = 0;
+  let devicesSent = 0;
+  for (const res of validInternals) {
+    const out = await notificationService.sendRouteIssueNotification(
+      res,
+      'admin-broadcast',
+      broadcastAll ? 'all areas' : label,
+      cleanMessage,
+      notificationTitle,
+    );
+    if (out.sent) {
+      residentsNotified += 1;
+      devicesSent += out.count || 0;
+    }
+  }
+  return {
+    sent: residentsNotified > 0,
+    scope: broadcastAll ? 'all' : 'location',
+    matchedResidents: validInternals.length,
+    residentsNotified,
+    devicesSent,
+    targetLabel: label,
+    title: notificationTitle,
+    message: cleanMessage,
+  };
+}
+
+function formatCodeLabel(raw, fallback = 'Update') {
+  const words = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .split('_')
+    .filter(Boolean);
+  if (!words.length) return fallback;
+  return words.map((word) => word[0].toUpperCase() + word.slice(1)).join(' ');
+}
+
+function mapDeliveryNotification(row) {
+  const detail = row?.detail && typeof row.detail === 'object' ? row.detail : {};
+  const channel = String(row?.channel || '').trim();
+  const riderId = String(detail.driverId || row?.rider_id || '').trim();
+  let type = String(detail.type || '').trim();
+  if (!type) {
+    if (channel === 'call') type = 'automated_call';
+    else if (channel === 'push' || channel === 'web_push') type = 'waste_collection_street_alert';
+    else type = channel || 'waste_route_issue';
+  }
+  if (type === 'waste_route_issue' && riderId === 'admin-broadcast') {
+    type = 'waste_admin_broadcast';
+  }
+
+  let title = String(detail.title || '').trim();
+  let body = String(detail.body || '').trim();
+  if (!title) {
+    if (type === 'waste_collection_street_alert') title = 'Waste collection vehicle nearby';
+    else if (type === 'automated_call') title = 'Automated collection call';
+    else if (type === 'waste_collection_completed') title = 'Waste collected';
+    else if (type === 'waste_admin_broadcast') title = 'TrashBuddy broadcast';
+    else title = 'TrashBuddy collection update';
+  }
+  if (!body) {
+    if (type === 'waste_collection_street_alert') {
+      body = riderId
+        ? `Collection vehicle (${riderId}) approached your street.`
+        : 'Collection vehicle approached your street.';
+    } else if (type === 'automated_call') {
+      body = row?.status === 'accepted'
+        ? 'An automated voice call alert was placed to your phone.'
+        : 'Automated voice call alert was attempted for your phone.';
+    } else {
+      body = detail.message || detail.reason || 'Service update sent for your street.';
+    }
+  }
+
+  return {
+    id: `delivery:${row.id}`,
+    source: 'delivery',
+    type,
+    title,
+    body,
+    street: String(detail.street || ''),
+    reason: String(detail.reason || ''),
+    driverId: riderId,
+    channel: channel || 'push',
+    deliveryStatus: String(row?.status || 'accepted'),
+    createdAt: detail.timestamp || row?.created_at || null,
+  };
+}
+
+async function residentNotificationCenter(residentOrId) {
+  const resident =
+    residentOrId && typeof residentOrId === 'object'
+      ? residentOrId
+      : await store.getResidentById(residentOrId);
+  if (!resident) return null;
+
+  const [todayRes, vehicleRes, etaRes, requestsRes, deliveriesRes, assignmentRes] =
+    await Promise.allSettled([
+      residentTodayCollectionStatus(resident),
+      residentVehicleStatus(resident),
+      residentPredictedArrival(resident),
+      residentRequests(resident.id),
+      result(
+        db()
+          .from('app_notification_deliveries')
+          .select('id,resident_id,rider_id,channel,status,detail,created_at')
+          .eq('resident_id', resident.id)
+          .order('created_at', { ascending: false })
+          .limit(50),
+      ),
+      assignedRider(resident.id),
+    ]);
+
+  const todayStatus = todayRes.status === 'fulfilled' ? todayRes.value : { assigned: false, collectedToday: false, matchingStreets: [], eventsToday: [] };
+  const vehicleStatus = vehicleRes.status === 'fulfilled' ? vehicleRes.value : { assigned: false, fresh: false, status: 'unassigned' };
+  const predictedArrival = etaRes.status === 'fulfilled' ? etaRes.value : { assigned: false };
+  const requests = requestsRes.status === 'fulfilled' && Array.isArray(requestsRes.value) ? requestsRes.value : [];
+  const deliveries = deliveriesRes.status === 'fulfilled' && Array.isArray(deliveriesRes.value) ? deliveriesRes.value : [];
+  const assignment = assignmentRes.status === 'fulfilled' ? assignmentRes.value : null;
+
+  const items = deliveries.map(mapDeliveryNotification);
+
+  if (assignment?.rider_id) {
+    try {
+      const streets = await riderStreets(assignment.rider_id);
+      const matchingStreets = streets.filter((s) => residentMatchesStreet(resident, s));
+      const streetById = new Map(streets.map((s) => [s.id, s]));
+      const rawEvents = await result(
+        db()
+          .from('app_collection_events')
+          .select('id,street_id,status,note,created_at')
+          .eq('rider_id', assignment.rider_id)
+          .order('created_at', { ascending: false })
+          .limit(25),
+      );
+      const filteredEvents = matchingStreets.length
+        ? (rawEvents || []).filter((ev) => matchingStreets.some((s) => s.id === ev.street_id))
+        : (rawEvents || []);
+
+      for (const ev of filteredEvents) {
+        const type = ev.status === 'completed' ? 'waste_collection_completed' : 'waste_route_issue';
+        const evMs = Date.parse(ev.created_at || '');
+        const hasMatchingDelivery = items.some((item) => {
+          if (item.source !== 'delivery' || item.type !== type) return false;
+          const itemMs = Date.parse(item.createdAt || '');
+          return Number.isFinite(evMs) && Number.isFinite(itemMs) && Math.abs(evMs - itemMs) < 180000;
+        });
+        if (hasMatchingDelivery) continue;
+
+        const st = streetById.get(ev.street_id);
+        const streetLabel = [st?.street_name, st?.locality].filter(Boolean).join(', ') || resident.street || 'your street';
+        items.push({
+          id: `collection:${ev.id}`,
+          source: 'collection_event',
+          type,
+          title: ev.status === 'completed'
+            ? `Waste collected on ${streetLabel}`
+            : `Collection update on ${streetLabel}`,
+          body: ev.note
+            ? ev.note
+            : ev.status === 'completed'
+              ? `Your assigned BBMP vehicle completed collection on ${streetLabel}.`
+              : `A collection route issue was logged for ${streetLabel}.`,
+          street: streetLabel,
+          reason: ev.note || '',
+          driverId: String(assignment.rider_id || ''),
+          channel: 'route_status',
+          deliveryStatus: ev.status === 'completed' ? 'completed' : 'reported',
+          createdAt: ev.created_at || null,
+        });
+      }
+    } catch (_) {}
+  }
+
+  for (const req of requests.slice(0, 15)) {
+    const statusLabel = formatCodeLabel(req.status, 'Open');
+    const categoryLabel = formatCodeLabel(req.category, 'Service request');
+    items.push({
+      id: `request:${req.id}`,
+      source: 'service_request',
+      type: 'service_request_update',
+      title: `${categoryLabel} • ${statusLabel}`,
+      body: String(req.resolution_note || req.description || 'Service request update'),
+      street: [req.street_name, req.locality].filter(Boolean).join(', '),
+      reason: String(req.resolution_note || ''),
+      requestId: req.id,
+      requestStatus: String(req.status || 'open'),
+      driverId: '',
+      channel: 'service_request',
+      deliveryStatus: String(req.status || 'open'),
+      createdAt: req.updated_at || req.created_at || null,
+    });
+  }
+
+  items.sort((a, b) => (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0));
+
+  return {
+    status: {
+      assigned: Boolean(todayStatus?.assigned),
+      riderName: todayStatus?.riderName || vehicleStatus?.vehicle?.riderName || '',
+      vehicleNumber: todayStatus?.vehicleNumber || vehicleStatus?.vehicle?.vehicleNumber || '',
+      vehicleStatus: vehicleStatus?.status || 'unassigned',
+      fresh: Boolean(vehicleStatus?.fresh),
+      distanceMeters: vehicleStatus?.distanceMeters ?? null,
+      lastUpdatedAt: vehicleStatus?.lastUpdatedAt || null,
+      estimatedMinutes: predictedArrival?.estimatedMinutes ?? null,
+      arrivalWindowLabel: predictedArrival?.historicalWindow?.label || null,
+      etaSummary: predictedArrival?.summary || '',
+      collectedToday: Boolean(todayStatus?.collectedToday),
+      completedAtIst: todayStatus?.completedAtIst || null,
+      routeIssueToday: todayStatus?.routeIssueToday || null,
+      matchingStreets: todayStatus?.matchingStreets || [],
+      activeRequestsCount: requests.filter((r) =>
+        ['open', 'acknowledged', 'in_progress'].includes(String(r.status || '').toLowerCase()),
+      ).length,
+      totalRequestsCount: requests.length,
+    },
+    notifications: items.slice(0, 60),
+  };
+}
+
+module.exports = { assignedRider, residentVehicleStatus, residentPredictedArrival, residentTodayCollectionStatus, residentNotificationCenter, residentRequests, createRequest, riderStreets, pendingRequests, findNearbyPromptCandidate, resolveAssignedStreet, residentMatchesStreet, recordCollection, recordRouteIssue, updateRiderRequestStatus, getAdminAnalytics, adminListResidents, adminSendTestNotification, adminListOpenRequests, adminSyncAutoAssignments, adminSendDelayBroadcast, prepareConfirmation, runTool, confirm };

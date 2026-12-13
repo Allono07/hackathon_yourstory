@@ -22,7 +22,7 @@ insert into public.app_residents (
   latitude, longitude, notification_preference, communications_enabled, web_calls_enabled
 )
 values (
-  'Judge Reviewer',
+  'Ronaldo',
   '+911234567890',
   '12, 2nd Cross, Bharathi Layout',
   '2nd Cross',
