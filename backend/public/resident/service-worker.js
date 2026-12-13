@@ -1,10 +1,11 @@
 'use strict';
-const CACHE = 'trashbuddy-resident-shell-v17';
+const CACHE = 'trashbuddy-resident-shell-v18';
 const NETWORK_FIRST_PATHS = [
   '/resident/',
   '/resident/index.html',
   '/resident/style.css',
   '/resident/app.js',
+  '/resident/notificationsCore.js',
   '/resident/aiAssistant.js',
 ];
 const STATIC_ASSETS = [
